@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0f0d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>BinScan</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <label class="fld"><span>Precio mínimo</span><div class="money"><b>$</b><input id="minPrice" type="number" inputmode="decimal" min="0" step="0.5"></div></label>
+  <label class="fld"><span>Costo x unidad (opcional)</span><div class="money"><b>$</b><input id="unitCost" type="number" inputmode="decimal" min="0" step="0.25" placeholder="—"></div></label>
+  <button id="btnSettings" class="icon" aria-label="Ajustes"><svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7m7.4-2.5.1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L15 3h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L6.5 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.6a7 7 0 0 0 1.7-1l2.5 1 2-3.5z"/></svg></button>
+</header>
+<div id="stats"><span id="stRead">0 leídos</span><span id="stAbove" class="g">0 sobre mín.</span><span id="stQueue">0 en cola</span><span id="stNoPrice">0 sin precio</span><span id="stProv"></span></div>
+<div id="banner" hidden></div>
+
+<main>
+  <section id="scanView" class="view active">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="overlay"></canvas>
+    <div id="focusRing"></div>
+    <div id="camMsg"><p>BinScan detecta todos los códigos de barras visibles y marca en verde los que superan tu precio mínimo.</p><button id="btnStart" class="primary">Iniciar cámara</button><p class="small">También podés <label class="link">probar con una foto<input id="fileTest" type="file" accept="image/*" hidden></label>.</p></div>
+    <div id="camCtl">
+      <button id="btnTorch" class="icon round" aria-label="Linterna" hidden><svg viewBox="0 0 24 24"><path d="M7 2h10v3l-3 5v12h-4V10L7 5z"/></svg></button>
+      <div id="zoomBox" hidden><input id="zoom" type="range" min="1" max="4" step="0.1" value="1" aria-label="Zoom"><span id="zoomVal">1×</span></div>
+      <span id="fps"></span>
+    </div>
+  </section>
+
+  <section id="findView" class="view">
+    <div class="counters">
+      <div><b id="cRead">0</b><span>leídos</span></div>
+      <div><b id="cDone">0</b><span>consultados</span></div>
+      <div class="g"><b id="cAbove">0</b><span>sobre mínimo</span></div>
+      <div><b id="cNo">0</b><span>sin precio</span></div>
+    </div>
+    <div class="row">
+      <label class="chk"><input id="showAll" type="checkbox"> Ver todos los consultados</label>
+      <button id="btnCsv" class="ghost">Exportar CSV</button>
+    </div>
+    <ul id="list"></ul>
+    <p id="empty" class="muted">Todavía no hay hallazgos sobre el mínimo. Recorré las mesas con la cámara.</p>
+  </section>
+</main>
+
+<nav id="tabs">
+  <button data-view="scanView" class="on">Escáner</button>
+  <button data-view="findView">Hallazgos <i id="badge">0</i></button>
+</nav>
+
+<dialog id="settings">
+  <form method="dialog" id="setForm">
+    <h2>Ajustes</h2>
+    <label>Fuente de precios
+      <select id="provider">
+        <option value="mock">Demo (precios falsos, sin API key)</option>
+        <option value="keepa">Keepa (precio de Amazon) — recomendado</option>
+        <option value="upcitemdb">UPCitemdb (key paga; el plan gratis va por el servidor)</option>
+        <option value="proxy">Mi servidor BinScan (proxy)</option>
+      </select>
+    </label>
+    <div data-p="keepa"><label>API key de Keepa<input id="keepaKey" type="password" autocomplete="off" spellcheck="false" placeholder="pegá acá tu API key de Keepa"></label><p class="small muted">Se consigue en keepa.com → menú API (requiere suscripción a la API). Queda guardada solo en este celular.</p></div>
+    <div data-p="upcitemdb"><label>API key de UPCitemdb (plan DEV o PRO)<input id="upcKey" type="password" autocomplete="off" spellcheck="false" placeholder="user_key de upcitemdb.com"></label><p class="small muted">UPCitemdb no incluye precios de Amazon: usa el precio típico de otras tiendas. El plan gratis (100/día) solo funciona a través del servidor BinScan.</p></div>
+    <div data-p="proxy"><label>URL del servidor<input id="proxyUrl" type="url" placeholder="vacío = este mismo sitio"></label><label>Token de la app (si configuraste APP_TOKEN)<input id="proxyToken" type="password" autocomplete="off"></label></div>
+    <button type="button" id="btnTestKey" class="ghost">Probar conexión</button> <span id="testOut" class="small"></span>
+    <hr>
+    <label>Detector
+      <select id="detector"><option value="auto">Automático (nativo si existe, si no ZXing)</option><option value="zxing">ZXing WASM</option><option value="native">BarcodeDetector nativo</option></select>
+    </label>
+    <label class="chk"><input id="hiRes" type="checkbox"> Resolución 4K (más lento, mejor para códigos lejanos)</label>
+    <label class="chk"><input id="sound" type="checkbox"> Sonido</label>
+    <label class="chk"><input id="vibrate" type="checkbox"> Vibración</label>
+    <label>Re-consultar precios guardados después de (días)<input id="cacheDays" type="number" min="1" max="365"></label>
+    <hr>
+    <div class="row"><button type="button" id="btnNewSession" class="ghost">Nueva sesión</button><button type="button" id="btnClearCache" class="ghost danger">Borrar caché de precios</button></div>
+    <p class="small muted" id="about"></p>
+    <div class="row end"><button value="close" class="primary">Listo</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
