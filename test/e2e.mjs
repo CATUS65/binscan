@@ -84,6 +84,9 @@ try {
     check(r.counters.amazon >= 1, `Amazon labels counted as "sin precio": ${r.counters.amazon}`);
     check(r.counters.above >= 1 && r.hits >= 1, `above-minimum alerts fired: ${r.counters.above} items, ${r.hits} vibrations`);
     await page.screenshot({ path: OUT + 'shot-live.png' });
+    await page.click('#tblPlus');
+    check((await page.textContent('#tblLbl')) === 'Mesa 2', 'table counter: + moves to "Mesa 2"');
+    await page.click('#tblMinus');
     await page.click('#tabs button[data-view=findView]');
     await sleep(500);
     const n = await page.locator('#list li').count();
@@ -91,6 +94,9 @@ try {
     const prices = await page.$$eval('#list .p', els => els.map(e => parseFloat(e.textContent.replace('$', ''))));
     check(prices.every((p, i) => i === 0 || prices[i - 1] >= p), 'list sorted by price desc');
     await page.screenshot({ path: OUT + 'shot-findings.png' });
+    await page.selectOption('#sortBy', 'table');
+    check(await page.locator('#list li.hdr').count() >= 1 && /Mesa 1/.test(await page.textContent('#list')), 'findings grouped by table (walking order)');
+    await page.selectOption('#sortBy', 'price');
     const snaps = await page.locator('#list li .snap img').count();
     check(snaps >= Math.min(n, 1) && snaps >= n - 1, `location photos with pin saved for ${snaps}/${n} findings`);
     const snapUrl = await page.locator('#list li .snap img').first().getAttribute('src');

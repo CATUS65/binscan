@@ -9,7 +9,7 @@ const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -147,7 +147,7 @@ async function makePinPhoto(code) {
   const s = store.seen.get(code);
   if (!s || s.snap || pinBusy.has(code) || !loc.hasFrame(code)) return;
   pinBusy.add(code);
-  try { store.setSnap(code, await loc.composePin(code, money(store.price(code)))); } catch (e) { console.warn(e); }
+  try { store.setSnap(code, await loc.composePin(code, `Mesa ${s.table || 1} · ${money(store.price(code))}`)); } catch (e) { console.warn(e); }
   pinBusy.delete(code);
 }
 
@@ -156,7 +156,7 @@ function startFinder(code) {
   finder.code = code; finder.lastSeen = 0;
   const r = store.codes.get(code), s = store.seen.get(code);
   const title = (r && r.result && r.result.title) || code;
-  $('finderTxt').textContent = `Buscando: ${money(store.price(code))} · ${title}`;
+  $('finderTxt').textContent = `Mesa ${(s && s.table) || 1} · ${money(store.price(code))} · ${title}`;
   $('finderSnap').hidden = !(s && s.snap);
   if (s && s.snap) $('finderSnap').src = s.snap;
   $('finder').hidden = false;
@@ -307,7 +307,12 @@ function margin(price) {
 function renderFindings() {
   const all = $('showAll').checked;
   const items = store.findings({ all });
+  const byTable = store.settings.sortBy === 'table';
+  let lastTable = null;
   $('list').innerHTML = items.map(({ sighting: s, rec, verdict }) => {
+    const tb = s.table || 1;
+    const hdr = byTable && tb !== lastTable ? `<li class="hdr">Mesa ${tb}</li>` : '';
+    lastTable = tb;
     const r = (rec && rec.result) || {};
     const t = new Date(s.firstSeen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const x = r.extra || {};
@@ -319,14 +324,14 @@ function renderFindings() {
     const rankTxt = x.rank ? `<span class="rk ${sp.cls}">#${Number(x.rank).toLocaleString('es')}${x.category ? ' en ' + esc(x.category) : ''} · ${sp.label}</span>` : '';
     const sold = x.monthlySold ? ` · ${Number(x.monthlySold).toLocaleString('es')}+ vendidos/mes` : '';
     const img = r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<img alt="">';
-    return `<li class="${verdict}${s.dismissed ? ' dis' : ''}">${img}
+    return `${hdr}<li class="${verdict}${s.dismissed ? ' dis' : ''}">${img}
       <div><div class="p">${verdict === 'pending' ? '…' : money(price)}<small>${x.avg90 != null && x.current != null ? (store.settings.priceMode === 'current' ? ' actual' : ' prom. 90 d') : ''}</small></div><div class="t">${esc(r.title || 'Sin datos')}</div>
       ${parts.length ? `<div class="m">${esc(parts.join(' · '))}</div>` : ''}
       ${rankTxt || sold ? `<div class="m">${rankTxt}${esc(sold)}</div>` : ''}
-      <div class="m">${esc(s.label)} ${esc(s.code)} · ${t}${margin(price) ? ' · ' + esc(margin(price)) : ''}</div></div>
-      ${s.snap ? `<button class="snap" data-code="${esc(s.code)}" aria-label="Ver foto del lugar"><img src="${s.snap}" alt="Foto de la mesa con el producto marcado"></button>` : ''}
+      <div class="m"><span class="tb">Mesa ${tb}</span>${esc(s.label)} ${esc(s.code)} · ${t}${margin(price) ? ' · ' + esc(margin(price)) : ''}</div></div>
       <div class="a"><button class="find" data-code="${esc(s.code)}">Buscar</button><a href="${esc(r.url || 'https://www.amazon.com/s?k=' + s.code)}" target="_blank" rel="noopener">Amazon ↗</a>
-      <button class="x" data-code="${esc(s.code)}">${s.dismissed ? 'Restaurar' : 'Descartar'}</button></div></li>`;
+      <button class="x" data-code="${esc(s.code)}">${s.dismissed ? 'Restaurar' : 'Descartar'}</button></div>
+      ${s.snap ? `<button class="snap" data-code="${esc(s.code)}" aria-label="Ver foto del lugar"><img src="${s.snap}" alt="Foto de la mesa con el producto marcado"></button>` : ''}</li>`;
   }).join('');
   $('empty').hidden = items.length > 0;
 }
@@ -341,19 +346,35 @@ $('list').addEventListener('click', e => {
   store.dismiss(b.dataset.code, !(s && s.dismissed));
 });
 $('showAll').addEventListener('change', renderFindings);
+$('sortBy').value = store.settings.sortBy || 'price';
+$('sortBy').addEventListener('change', e => { store.saveSettings({ sortBy: e.target.value }); renderFindings(); });
+
+/* ---------- table counter (tables have no numbers: count them in walking order) ---------- */
+function renderTable() { $('tblLbl').textContent = `Mesa ${store.settings.table || 1}`; }
+function setTable(n, e) {
+  e.stopPropagation();
+  store.saveSettings({ table: Math.max(1, n) });
+  renderTable();
+  const el = $('tableCtl'); el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+  if (navigator.vibrate && store.settings.vibrate) navigator.vibrate(30);
+}
+$('tblPlus').addEventListener('click', e => setTable((store.settings.table || 1) + 1, e));
+$('tblMinus').addEventListener('click', e => setTable((store.settings.table || 1) - 1, e));
+$('tableCtl').addEventListener('click', e => e.stopPropagation());
+renderTable();
 
 $('btnCsv').addEventListener('click', () => {
-  const rows = [['codigo', 'tipo', 'titulo', 'marca', 'precio_usd', 'precio_actual', 'promedio_90d', 'usado', 'ranking_ventas', 'categoria', 'vendidos_mes', 'costo_unidad', 'margen_usd', 'estado', 'descartado', 'hora', 'asin', 'url', 'fuente']];
+  const rows = [['mesa', 'codigo', 'tipo', 'titulo', 'marca', 'precio_usd', 'precio_actual', 'promedio_90d', 'usado', 'ranking_ventas', 'categoria', 'vendidos_mes', 'costo_unidad', 'margen_usd', 'estado', 'descartado', 'hora', 'asin', 'url', 'fuente']];
   const cost = parseFloat(store.settings.unitCost);
   for (const { sighting: s, rec, verdict } of store.findings({ all: true })) {
     const r = (rec && rec.result) || {};
     const x = r.extra || {}, price = store.price(s.code);
-    rows.push([s.code, s.label, r.title || '', r.brand || '', price ?? '', x.current ?? '', x.avg90 ?? '', x.used ?? x.usedAvg90 ?? '', x.rank ?? '', x.category || '', x.monthlySold ?? '',
+    rows.push([s.table || 1, s.code, s.label, r.title || '', r.brand || '', price ?? '', x.current ?? '', x.avg90 ?? '', x.used ?? x.usedAvg90 ?? '', x.rank ?? '', x.category || '', x.monthlySold ?? '',
       isFinite(cost) ? cost : '', isFinite(cost) && price != null ? (price - cost).toFixed(2) : '',
       verdict === 'above' ? 'sobre_minimo' : verdict === 'below' ? 'bajo_minimo' : verdict, s.dismissed ? 'si' : 'no',
       new Date(s.firstSeen).toLocaleString(), r.asin || '', r.url || '', r.source || '']);
   }
-  for (const s of store.seen.values()) if (s.kind === 'amazon') rows.push([s.code, s.label, '', '', '', '', '', '', '', '', '', '', '', 'sin_precio_amazon', 'no', new Date(s.firstSeen).toLocaleString(), '', '', '']);
+  for (const s of store.seen.values()) if (s.kind === 'amazon') rows.push([s.table || 1, s.code, s.label, '', '', '', '', '', '', '', '', '', '', '', 'sin_precio_amazon', 'no', new Date(s.firstSeen).toLocaleString(), '', '', '']);
   const csv = '\ufeff' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -430,7 +451,7 @@ $('btnTestKey').addEventListener('click', async () => {
     out.textContent = r.status === 'found' ? `OK ✓ (${r.title.slice(0, 40)} ${money(r.price)})` : 'Conecta OK ✓ (código de prueba sin resultados)';
   } catch (e) { out.textContent = `Error: ${e.message}`; }
 });
-$('btnNewSession').addEventListener('click', async () => { await store.newSession(); tracks.clear(); renderFindings(); $('testOut').textContent = 'Nueva sesión iniciada.'; });
+$('btnNewSession').addEventListener('click', async () => { await store.newSession(); renderTable(); tracks.clear(); renderFindings(); $('testOut').textContent = 'Nueva sesión iniciada.'; });
 $('btnClearCache').addEventListener('click', async () => { await store.clearCache(); $('testOut').textContent = 'Caché borrada.'; });
 
 /* ---------- boot ---------- */

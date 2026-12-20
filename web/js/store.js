@@ -5,7 +5,7 @@ import { providers, RateLimitError, AuthError, NetworkError, effectivePrice } fr
 
 const DEFAULTS = {
   minPrice: 25, unitCost: '', provider: 'mock', keepaKey: '', upcKey: '', proxyUrl: '', proxyToken: '',
-  priceMode: 'avg90', detector: 'auto', hiRes: false, sound: true, vibrate: true, cacheDays: 14, session: 1, sessionStarted: Date.now()
+  priceMode: 'avg90', table: 1, sortBy: 'price', detector: 'auto', hiRes: false, sound: true, vibrate: true, cacheDays: 14, session: 1, sessionStarted: Date.now()
 };
 
 // Minimum spacing between lookups per provider (ms). Keepa is token-based (handled via 429/refillIn).
@@ -63,7 +63,7 @@ export class Store extends EventTarget {
     let s = this.seen.get(c.code);
     const now = Date.now();
     if (!s) {
-      s = { session: this.settings.session, code: c.code, kind: c.kind, label: c.label, firstSeen: now, dismissed: false, alerted: false };
+      s = { session: this.settings.session, code: c.code, kind: c.kind, label: c.label, table: this.settings.table || 1, firstSeen: now, dismissed: false, alerted: false };
       this.seen.set(c.code, s);
       db.putSighting(s).catch(() => {});
       if (c.kind === 'product') this.ensureLookup(c.code, true);
@@ -129,6 +129,7 @@ export class Store extends EventTarget {
   async newSession() {
     this.settings.session = (this.settings.session || 1) + 1;
     this.settings.sessionStarted = Date.now();
+    this.settings.table = 1;
     localStorage.setItem('binscan.settings', JSON.stringify(this.settings));
     this.seen.clear(); this.alerted.clear(); this.queue = [];
     this.emit();
@@ -226,7 +227,8 @@ export class Store extends EventTarget {
       out.push({ sighting: s, rec, verdict: v });
     }
     const pr = x => this.price(x.sighting.code) ?? -1;
-    out.sort((a, b) => pr(b) - pr(a));
+    if (this.settings.sortBy === 'table') out.sort((a, b) => ((a.sighting.table || 1) - (b.sighting.table || 1)) || (pr(b) - pr(a)));
+    else out.sort((a, b) => pr(b) - pr(a));
     return out;
   }
 }

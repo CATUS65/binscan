@@ -29,6 +29,7 @@
     <div id="focusRing"></div>
     <div id="camMsg"><p>BinScan detecta todos los códigos de barras visibles y marca en verde los que superan tu precio mínimo.</p><button id="btnStart" class="primary">Iniciar cámara</button><p class="small">También podés <label class="link">probar con una foto<input id="fileTest" type="file" accept="image/*" hidden></label>.</p></div>
     <div id="finder" hidden><img id="finderSnap" alt="Foto del lugar"><span id="finderTxt"></span><button id="finderStop" class="ghost">Terminar</button></div>
+    <div id="tableCtl"><button id="tblMinus" aria-label="Mesa anterior">−</button><span id="tblLbl">Mesa 1</span><button id="tblPlus" aria-label="Siguiente mesa">+</button></div>
     <div id="camCtl">
       <button id="btnTorch" class="icon round" aria-label="Linterna" hidden><svg viewBox="0 0 24 24"><path d="M7 2h10v3l-3 5v12h-4V10L7 5z"/></svg></button>
       <div id="zoomBox" hidden><input id="zoom" type="range" min="1" max="4" step="0.1" value="1" aria-label="Zoom"><span id="zoomVal">1×</span></div>
@@ -45,6 +46,7 @@
     </div>
     <div class="row">
       <label class="chk"><input id="showAll" type="checkbox"> Ver todos los consultados</label>
+      <select id="sortBy" aria-label="Ordenar"><option value="price">Ordenar por precio</option><option value="table">Ordenar por mesa (recorrido)</option></select>
       <button id="btnCsv" class="ghost">Exportar CSV</button>
     </div>
     <ul id="list"></ul>
