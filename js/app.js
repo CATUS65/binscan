@@ -1,14 +1,14 @@
 import { Store } from './store.js';
 import { Camera } from './camera.js';
 import { createDetector } from './detector/index.js';
-import { providers } from './providers/index.js';
+import { providers, rankSpeed } from './providers/index.js';
 
 const $ = id => document.getElementById(id);
 const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -236,10 +236,20 @@ function renderFindings() {
   $('list').innerHTML = items.map(({ sighting: s, rec, verdict }) => {
     const r = (rec && rec.result) || {};
     const t = new Date(s.firstSeen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const x = r.extra || {};
+    const price = store.price(s.code);
+    const sp = rankSpeed(x.rank);
+    const parts = [];
+    if (x.current != null && x.avg90 != null) parts.push(store.settings.priceMode === 'current' ? `prom. 90 d ${money(x.avg90)}` : `hoy ${money(x.current)}`);
+    if (x.used != null || x.usedAvg90 != null) parts.push(`usado ${money(x.used ?? x.usedAvg90)}`);
+    const rankTxt = x.rank ? `<span class="rk ${sp.cls}">#${Number(x.rank).toLocaleString('es')}${x.category ? ' en ' + esc(x.category) : ''} · ${sp.label}</span>` : '';
+    const sold = x.monthlySold ? ` · ${Number(x.monthlySold).toLocaleString('es')}+ vendidos/mes` : '';
     const img = r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<img alt="">';
     return `<li class="${verdict}${s.dismissed ? ' dis' : ''}">${img}
-      <div><div class="p">${verdict === 'pending' ? '…' : money(r.price)}</div><div class="t">${esc(r.title || 'Sin datos')}</div>
-      <div class="m">${esc(s.label)} ${esc(s.code)} · ${t}${margin(r.price) ? ' · ' + esc(margin(r.price)) : ''}</div></div>
+      <div><div class="p">${verdict === 'pending' ? '…' : money(price)}<small>${x.avg90 != null && x.current != null ? (store.settings.priceMode === 'current' ? ' actual' : ' prom. 90 d') : ''}</small></div><div class="t">${esc(r.title || 'Sin datos')}</div>
+      ${parts.length ? `<div class="m">${esc(parts.join(' · '))}</div>` : ''}
+      ${rankTxt || sold ? `<div class="m">${rankTxt}${esc(sold)}</div>` : ''}
+      <div class="m">${esc(s.label)} ${esc(s.code)} · ${t}${margin(price) ? ' · ' + esc(margin(price)) : ''}</div></div>
       <div class="a"><a href="${esc(r.url || 'https://www.amazon.com/s?k=' + s.code)}" target="_blank" rel="noopener">Amazon ↗</a>
       <button class="x" data-code="${esc(s.code)}">${s.dismissed ? 'Restaurar' : 'Descartar'}</button></div></li>`;
   }).join('');
@@ -254,15 +264,17 @@ $('list').addEventListener('click', e => {
 $('showAll').addEventListener('change', renderFindings);
 
 $('btnCsv').addEventListener('click', () => {
-  const rows = [['codigo', 'tipo', 'titulo', 'marca', 'precio_usd', 'costo_unidad', 'margen_usd', 'estado', 'descartado', 'hora', 'asin', 'url', 'fuente']];
+  const rows = [['codigo', 'tipo', 'titulo', 'marca', 'precio_usd', 'precio_actual', 'promedio_90d', 'usado', 'ranking_ventas', 'categoria', 'vendidos_mes', 'costo_unidad', 'margen_usd', 'estado', 'descartado', 'hora', 'asin', 'url', 'fuente']];
   const cost = parseFloat(store.settings.unitCost);
   for (const { sighting: s, rec, verdict } of store.findings({ all: true })) {
     const r = (rec && rec.result) || {};
-    rows.push([s.code, s.label, r.title || '', r.brand || '', r.price ?? '', isFinite(cost) ? cost : '', isFinite(cost) && r.price != null ? (r.price - cost).toFixed(2) : '',
+    const x = r.extra || {}, price = store.price(s.code);
+    rows.push([s.code, s.label, r.title || '', r.brand || '', price ?? '', x.current ?? '', x.avg90 ?? '', x.used ?? x.usedAvg90 ?? '', x.rank ?? '', x.category || '', x.monthlySold ?? '',
+      isFinite(cost) ? cost : '', isFinite(cost) && price != null ? (price - cost).toFixed(2) : '',
       verdict === 'above' ? 'sobre_minimo' : verdict === 'below' ? 'bajo_minimo' : verdict, s.dismissed ? 'si' : 'no',
       new Date(s.firstSeen).toLocaleString(), r.asin || '', r.url || '', r.source || '']);
   }
-  for (const s of store.seen.values()) if (s.kind === 'amazon') rows.push([s.code, s.label, '', '', '', '', '', 'sin_precio_amazon', 'no', new Date(s.firstSeen).toLocaleString(), '', '', '']);
+  for (const s of store.seen.values()) if (s.kind === 'amazon') rows.push([s.code, s.label, '', '', '', '', '', '', '', '', '', '', '', 'sin_precio_amazon', 'no', new Date(s.firstSeen).toLocaleString(), '', '', '']);
   const csv = '\ufeff' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -308,7 +320,7 @@ setInterval(renderStatus, 2000);
 
 /* ---------- settings ---------- */
 const dlg = $('settings');
-const SET_IDS = ['provider', 'keepaKey', 'upcKey', 'proxyUrl', 'proxyToken', 'detector', 'hiRes', 'sound', 'vibrate', 'cacheDays'];
+const SET_IDS = ['priceMode', 'provider', 'keepaKey', 'upcKey', 'proxyUrl', 'proxyToken', 'detector', 'hiRes', 'sound', 'vibrate', 'cacheDays'];
 function syncProviderBlocks() {
   dlg.querySelectorAll('[data-p]').forEach(d => { d.hidden = d.dataset.p !== $('provider').value; });
 }
