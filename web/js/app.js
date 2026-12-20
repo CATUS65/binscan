@@ -2,20 +2,21 @@ import { Store } from './store.js';
 import { Camera } from './camera.js';
 import { createDetector } from './detector/index.js';
 import { providers, rankSpeed } from './providers/index.js';
+import * as loc from './locator.js';
 
 const $ = id => document.getElementById(id);
 const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
 const candidates = new Map(), confirmed = new Set();
 setInterval(() => { const t = performance.now(); for (const [k, c] of candidates) if (t - c.t > 5000) candidates.delete(k); }, 5000);
 const perf = { frames: 0, last: performance.now(), fps: 0, ms: 0, count: 0, totalDetections: 0, maxPerFrame: 0 };
-window.__binscan = { store, perf, tracks, get detector() { return detector && detector.name; } };
+window.__binscan = { store, perf, tracks, get finder() { return finder.code; }, get detector() { return detector && detector.name; } };
 
 const money = v => v == null || !isFinite(v) ? '—' : '$' + Number(v).toFixed(2);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -72,6 +73,14 @@ async function scanOnce(source, w, h, opts = {}) {
     const c = store.onDetected(f.text, f.format);
     if (c.kind === 'other') continue;
     tracks.set(c.code, { pts: f.points, t: now, kind: c.kind, label: c.label });
+    // Remember where it was: frame snapshot for new product codes (and for hits still missing a photo).
+    if (c.kind === 'product') {
+      const s = store.seen.get(c.code);
+      const needsShot = !loc.hasFrame(c.code) || (s && !s.snap && store.verdict(c.code) === 'above');
+      if (needsShot) loc.remember(c.code, loc.snapshot(source, w, h, now), f.points);
+      if (s && !s.snap && store.verdict(c.code) === 'above') makePinPhoto(c.code);
+    }
+    if (c.code === finder.code) finderSeen(now);
   }
   return found;
 }
@@ -107,6 +116,8 @@ function draw() {
     const v = store.verdict(code, tr.kind);
     const col = COLORS[v];
     const pts = tr.pts.map(mapPt);
+    if (finder.code && code !== finder.code) octx.globalAlpha = 0.3;
+    if (code === finder.code) drawFinderRing(pts, now);
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
     let x0 = Math.min(...xs) - 8, x1 = Math.max(...xs) + 8, y0 = Math.min(...ys) - 8, y1 = Math.max(...ys) + 8;
     if (y1 - y0 < 30) { const c = (y0 + y1) / 2; y0 = c - 15; y1 = c + 15; }
@@ -124,10 +135,72 @@ function draw() {
     octx.fillRect(lx, ly - 24, tw, 24);
     octx.fillStyle = v === 'below' || v === 'noprice' ? '#fff' : '#04140b';
     octx.fillText(txt, lx + 6, ly - 6);
+    octx.globalAlpha = 1;
   }
   $('fps').textContent = scanning ? `${perf.fps.toFixed(1)} fps · ${perf.count} cód. · ${Math.round(perf.ms)} ms · ${detector ? detector.name : ''}` : '';
   requestAnimationFrame(draw);
 }
+
+/* ---------- where is it? (pin photo + finder) ---------- */
+const pinBusy = new Set();
+async function makePinPhoto(code) {
+  const s = store.seen.get(code);
+  if (!s || s.snap || pinBusy.has(code) || !loc.hasFrame(code)) return;
+  pinBusy.add(code);
+  try { store.setSnap(code, await loc.composePin(code, money(store.price(code)))); } catch (e) { console.warn(e); }
+  pinBusy.delete(code);
+}
+
+const finder = { code: '', lastSeen: 0 };
+function startFinder(code) {
+  finder.code = code; finder.lastSeen = 0;
+  const r = store.codes.get(code), s = store.seen.get(code);
+  const title = (r && r.result && r.result.title) || code;
+  $('finderTxt').textContent = `Buscando: ${money(store.price(code))} · ${title}`;
+  $('finderSnap').hidden = !(s && s.snap);
+  if (s && s.snap) $('finderSnap').src = s.snap;
+  $('finder').hidden = false;
+  document.querySelector('#tabs button[data-view=scanView]').click();
+  if (!scanning && !still) startCamera();
+}
+function stopFinder() { finder.code = ''; $('finder').hidden = true; }
+function finderSeen(now) {
+  if (now - finder.lastSeen > 1500) { // reappeared
+    beep();
+    if (store.settings.vibrate && navigator.vibrate) navigator.vibrate([150, 60, 150]);
+  }
+  finder.lastSeen = now;
+}
+function drawFinderRing(pts, now) {
+  const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const base = Math.max(50, (Math.max(...xs) - Math.min(...xs)) * 0.8);
+  const k = (now % 1000) / 1000;
+  octx.save();
+  octx.strokeStyle = '#19e07a';
+  for (const ph of [0, 0.5]) {
+    const t = (k + ph) % 1;
+    octx.globalAlpha = 1 - t; octx.lineWidth = 6;
+    octx.beginPath(); octx.arc(cx, cy, base + t * 70, 0, Math.PI * 2); octx.stroke();
+  }
+  // Target partly off-screen: arrow on the edge pointing at it
+  const W = overlay.clientWidth, H = overlay.clientHeight, m = 46;
+  const ex = Math.min(W - m, Math.max(m, cx)), ey = Math.min(H - 150, Math.max(170, cy));
+  if (Math.abs(ex - cx) > 20 || Math.abs(ey - cy) > 20) {
+    const a = Math.atan2(cy - ey, cx - ex);
+    octx.globalAlpha = 1; octx.fillStyle = '#19e07a'; octx.strokeStyle = '#04140b'; octx.lineWidth = 3;
+    octx.save(); octx.translate(ex, ey); octx.rotate(a);
+    octx.beginPath(); octx.moveTo(30, 0); octx.lineTo(-18, -24); octx.lineTo(-8, 0); octx.lineTo(-18, 24); octx.closePath();
+    octx.fill(); octx.stroke(); octx.restore();
+  }
+  octx.globalAlpha = 1; octx.font = '800 20px system-ui,sans-serif'; octx.fillStyle = '#19e07a';
+  const t = '¡ACÁ ESTÁ!'; const tw = octx.measureText(t).width;
+  octx.fillText(t, Math.min(W - tw - 8, Math.max(8, cx - tw / 2)), Math.min(H - 140, Math.max(200, cy + base + 34)));
+  octx.restore();
+}
+$('finderStop').addEventListener('click', e => { e.stopPropagation(); stopFinder(); });
+$('finderSnap').addEventListener('click', e => { e.stopPropagation(); $('viewImg').src = $('finderSnap').src; $('viewer').showModal(); });
+$('viewer').addEventListener('click', () => $('viewer').close());
 
 /* ---------- alerts ---------- */
 let actx = null;
@@ -143,7 +216,8 @@ function beep() {
     o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.17);
   } catch {}
 }
-store.addEventListener('hit', () => {
+store.addEventListener('hit', e => {
+  makePinPhoto(e.detail.code);
   beep();
   if (store.settings.vibrate && navigator.vibrate) navigator.vibrate([80, 40, 80]);
 });
@@ -250,12 +324,17 @@ function renderFindings() {
       ${parts.length ? `<div class="m">${esc(parts.join(' · '))}</div>` : ''}
       ${rankTxt || sold ? `<div class="m">${rankTxt}${esc(sold)}</div>` : ''}
       <div class="m">${esc(s.label)} ${esc(s.code)} · ${t}${margin(price) ? ' · ' + esc(margin(price)) : ''}</div></div>
-      <div class="a"><a href="${esc(r.url || 'https://www.amazon.com/s?k=' + s.code)}" target="_blank" rel="noopener">Amazon ↗</a>
+      ${s.snap ? `<button class="snap" data-code="${esc(s.code)}" aria-label="Ver foto del lugar"><img src="${s.snap}" alt="Foto de la mesa con el producto marcado"></button>` : ''}
+      <div class="a"><button class="find" data-code="${esc(s.code)}">Buscar</button><a href="${esc(r.url || 'https://www.amazon.com/s?k=' + s.code)}" target="_blank" rel="noopener">Amazon ↗</a>
       <button class="x" data-code="${esc(s.code)}">${s.dismissed ? 'Restaurar' : 'Descartar'}</button></div></li>`;
   }).join('');
   $('empty').hidden = items.length > 0;
 }
 $('list').addEventListener('click', e => {
+  const sn = e.target.closest('button.snap');
+  if (sn) { const s = store.seen.get(sn.dataset.code); if (s && s.snap) { $('viewImg').src = s.snap; $('viewer').showModal(); } return; }
+  const fb = e.target.closest('button.find');
+  if (fb) { startFinder(fb.dataset.code); return; }
   const b = e.target.closest('button.x');
   if (!b) return;
   const s = store.seen.get(b.dataset.code);

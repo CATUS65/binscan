@@ -91,6 +91,18 @@ try {
     const prices = await page.$$eval('#list .p', els => els.map(e => parseFloat(e.textContent.replace('$', ''))));
     check(prices.every((p, i) => i === 0 || prices[i - 1] >= p), 'list sorted by price desc');
     await page.screenshot({ path: OUT + 'shot-findings.png' });
+    const snaps = await page.locator('#list li .snap img').count();
+    check(snaps >= Math.min(n, 1) && snaps >= n - 1, `location photos with pin saved for ${snaps}/${n} findings`);
+    const snapUrl = await page.locator('#list li .snap img').first().getAttribute('src');
+    if (snapUrl) fs.writeFileSync(OUT + 'pin-photo.jpg', Buffer.from(snapUrl.split(',')[1], 'base64'));
+    await page.locator('#list li button.find').first().click();
+    await page.waitForFunction(() => window.__binscan.finder && [...window.__binscan.tracks.keys()].includes(window.__binscan.finder), null, { timeout: 20000 }).catch(() => {});
+    const found = await page.evaluate(() => [...window.__binscan.tracks.keys()].includes(window.__binscan.finder));
+    check(found && await page.isVisible('#finder'), 'finder mode: target re-found on camera and highlighted');
+    await sleep(200);
+    await page.screenshot({ path: OUT + 'shot-finder.png' });
+    await page.click('#finderStop');
+    await page.click('#tabs button[data-view=findView]');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnCsv')]);
     const csv = fs.readFileSync(await dl.path(), 'utf8');
     check(csv.split('\n').length > r.counters.above, `CSV export (${csv.split('\n').length - 1} rows)`);
