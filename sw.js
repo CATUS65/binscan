@@ -1,6 +1,6 @@
 // App-shell cache. Bump VERSION on every deploy.
-const VERSION = 'binscan-v1.1.0';
-const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/db.js', 'js/camera.js', 'js/classify.js',
+const VERSION = 'binscan-v1.2.0';
+const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/db.js', 'js/camera.js', 'js/classify.js', 'js/locator.js',
   'js/detector/index.js', 'js/detector/zxing.js', 'js/detector/native.js', 'js/detector/zxing-worker.js',
   'js/providers/index.js', 'js/providers/common.js', 'js/providers/keepa.js', 'js/providers/upcitemdb.js', 'js/providers/mock.js', 'js/providers/proxy.js',
   'vendor/zxing/zxing-reader.iife.js', 'vendor/zxing/zxing_reader.wasm', 'icons/icon-192.png', 'icons/icon-512.png'];

@@ -110,6 +110,14 @@ export class Store extends EventTarget {
     this.dispatchEvent(new CustomEvent('hit', { detail: { code, rec: this.codes.get(code) } }));
   }
 
+  setSnap(code, url) {
+    const s = this.seen.get(code);
+    if (!s || !url) return;
+    s.snap = url;
+    db.putSighting(s).catch(() => {});
+    this.emit();
+  }
+
   dismiss(code, value = true) {
     const s = this.seen.get(code);
     if (!s) return;
