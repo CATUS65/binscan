@@ -4,7 +4,7 @@ import { classify, upcEtoA, gtinCheckOk } from '../web/js/classify.js';
 import * as keepa from '../web/js/providers/keepa.js';
 import * as upc from '../web/js/providers/upcitemdb.js';
 import * as mock from '../web/js/providers/mock.js';
-import { RateLimitError, AuthError } from '../web/js/providers/common.js';
+import { RateLimitError, AuthError, effectivePrice, rankSpeed } from '../web/js/providers/common.js';
 
 const fakeFetch = (status, body, headers = {}) => async (url, init) => {
   fakeFetch.last = { url, init };
@@ -33,13 +33,24 @@ test('keepa: picks Amazon price, image, asin; sends key/domain/code/stats', asyn
       stats: { current: [2599, 2399, -1, 12000, 3999, -1, -1, -1, -1, -1, 2450, 3, 0, 0, 0, 0, 45, 100, 2599] } },
     { asin: 'B000TEST02', title: 'Cheap variant', stats: { current: [-1, 999] } }] };
   const r = await keepa.lookup('012993441012', { key: 'K', fetch: fakeFetch(200, body) });
-  assert.match(fakeFetch.last.url, /^https:\/\/api\.keepa\.com\/product\?key=K&domain=1&code=012993441012&stats=1/);
+  assert.match(fakeFetch.last.url, /^https:\/\/api\.keepa\.com\/product\?key=K&domain=1&code=012993441012&stats=90/);
   assert.equal(r.status, 'found');
   assert.equal(r.price, 25.99);
   assert.equal(r.asin, 'B000TEST01');
   assert.equal(r.title, 'Thing Pro');
   assert.equal(r.image, 'https://m.media-amazon.com/images/I/abc.jpg');
   assert.equal(r.url, 'https://www.amazon.com/dp/B000TEST01');
+});
+test('keepa: 90-day average, used price, sales rank, monthlySold', async () => {
+  const body = { products: [{ asin: 'B0AVG00001', title: 'Avg', categoryTree: [{ catId: 1, name: 'Electronics' }], monthlySold: 300,
+    stats: { current: [3999, 3500, 2100, 12345], avg: [2999, 2800, 1900, 15000] } }] };
+  const r = await keepa.lookup('012993441012', { key: 'K', fetch: fakeFetch(200, body) });
+  assert.equal(r.price, 29.99);
+  assert.deepEqual([r.extra.current, r.extra.avg90, r.extra.used, r.extra.usedAvg90, r.extra.rank, r.extra.category, r.extra.monthlySold],
+    [39.99, 29.99, 21, 19, 12345, 'Electronics', 300]);
+  assert.equal(effectivePrice(r, 'current'), 39.99);
+  assert.equal(effectivePrice(r, 'avg90'), 29.99);
+  assert.equal(rankSpeed(12345).cls, 'fast');
 });
 test('keepa: falls back to csv history + imagesCSV; no products -> notfound', async () => {
   const r = await keepa.lookup('1', { key: 'K', fetch: fakeFetch(200, { products: [{ asin: 'B1', title: 't', imagesCSV: 'x.jpg,y.jpg', csv: [[1, 1000, 2, -1], [1, 1500, 2, 1700]] }] }) });

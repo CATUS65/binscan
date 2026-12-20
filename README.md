@@ -21,7 +21,8 @@ Para migrar a Capacitor + ML Kit: crear `web/js/detector/mlkit.js` con la misma 
 ## Proveedores (verificado contra las APIs reales, dic-2026)
 - **Keepa** (recomendado, precio real de Amazon): `GET https://api.keepa.com/product?key=…&domain=1&code=UPC&stats=1`.
   Acepta llamadas directas desde el navegador (CORS `*`), así que basta pegar la key en ⚙︎ Ajustes.
-  Prioridad de precio: Amazon → Buy Box → Nuevo → Nuevo FBA → precio de lista. Si un UPC tiene varios ASIN, toma el más caro.
+  Compara con el mínimo el **promedio de 90 días** (o el precio actual, a elección en Ajustes); prioridad Amazon → Buy Box → Nuevo → Nuevo FBA → lista.
+  Muestra además precio de usado, ranking de ventas (rápido ≤50k, medio ≤250k, lento) y vendidos/mes. Si un UPC tiene varios ASIN, toma el de mayor precio.
 - **UPCitemdb**: no incluye precios de Amazon (usa la mediana de ofertas nuevas de otras tiendas).
   El plan gratis (100/día por IP, 6/min) solo permite CORS desde su propio sitio, así que se usa **a través del servidor**.
   Con key paga (DEV/PRO) funciona directo desde la app.

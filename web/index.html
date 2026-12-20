@@ -70,6 +70,9 @@
     <div data-p="keepa"><label>API key de Keepa<input id="keepaKey" type="password" autocomplete="off" spellcheck="false" placeholder="pegá acá tu API key de Keepa"></label><p class="small muted">Se consigue en keepa.com → menú API (requiere suscripción a la API). Queda guardada solo en este celular.</p></div>
     <div data-p="upcitemdb"><label>API key de UPCitemdb (plan DEV o PRO)<input id="upcKey" type="password" autocomplete="off" spellcheck="false" placeholder="user_key de upcitemdb.com"></label><p class="small muted">UPCitemdb no incluye precios de Amazon: usa el precio típico de otras tiendas. El plan gratis (100/día) solo funciona a través del servidor BinScan.</p></div>
     <div data-p="proxy"><label>URL del servidor<input id="proxyUrl" type="url" placeholder="vacío = este mismo sitio"></label><label>Token de la app (si configuraste APP_TOKEN)<input id="proxyToken" type="password" autocomplete="off"></label></div>
+    <label>Precio a comparar con el mínimo (Keepa)
+      <select id="priceMode"><option value="avg90">Promedio últimos 90 días (recomendado)</option><option value="current">Precio actual en Amazon</option></select>
+    </label>
     <button type="button" id="btnTestKey" class="ghost">Probar conexión</button> <span id="testOut" class="small"></span>
     <hr>
     <label>Detector

@@ -1,11 +1,11 @@
 // App state: price cache, session sightings, lookup queue (offline tolerant, rate limited).
 import { db } from './db.js';
 import { classify } from './classify.js';
-import { providers, RateLimitError, AuthError, NetworkError } from './providers/index.js';
+import { providers, RateLimitError, AuthError, NetworkError, effectivePrice } from './providers/index.js';
 
 const DEFAULTS = {
   minPrice: 25, unitCost: '', provider: 'mock', keepaKey: '', upcKey: '', proxyUrl: '', proxyToken: '',
-  detector: 'auto', hiRes: false, sound: true, vibrate: true, cacheDays: 14, session: 1, sessionStarted: Date.now()
+  priceMode: 'avg90', detector: 'auto', hiRes: false, sound: true, vibrate: true, cacheDays: 14, session: 1, sessionStarted: Date.now()
 };
 
 // Minimum spacing between lookups per provider (ms). Keepa is token-based (handled via 429/refillIn).
@@ -87,15 +87,16 @@ export class Store extends EventTarget {
   }
 
   status(code) { const r = this.codes.get(code); return r ? r.status : 'queued'; }
-  price(code) { const r = this.codes.get(code); return r && r.result ? r.result.price : null; }
+  price(code) { const r = this.codes.get(code); return r && r.result ? effectivePrice(r.result, this.settings.priceMode) : null; }
 
   // 'above' | 'below' | 'pending' | 'noprice' | 'amazon'
   verdict(code, kind = 'product') {
     if (kind === 'amazon') return 'amazon';
     const r = this.codes.get(code);
     if (!r || r.status === 'queued' || r.status === 'pending' || r.status === 'error') return 'pending';
-    if (r.status === 'notfound' || !r.result || r.result.price == null) return 'noprice';
-    return r.result.price >= Number(this.settings.minPrice || 0) ? 'above' : 'below';
+    const p = r.status === 'notfound' ? null : this.price(code);
+    if (p == null) return 'noprice';
+    return p >= Number(this.settings.minPrice || 0) ? 'above' : 'below';
   }
 
   maybeAlert(code) {
@@ -216,7 +217,8 @@ export class Store extends EventTarget {
       if (!all && (v !== 'above' || s.dismissed)) continue;
       out.push({ sighting: s, rec, verdict: v });
     }
-    out.sort((a, b) => ((b.rec && b.rec.result && b.rec.result.price) || -1) - ((a.rec && a.rec.result && a.rec.result.price) || -1));
+    const pr = x => this.price(x.sighting.code) ?? -1;
+    out.sort((a, b) => pr(b) - pr(a));
     return out;
   }
 }

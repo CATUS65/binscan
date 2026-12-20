@@ -59,6 +59,8 @@ main{position:fixed;inset:0}
 #list .p{font-size:22px;font-weight:800;color:var(--g)}
 #list li.below .p{color:var(--r)}
 #list .m{font-size:12px;color:var(--mut)}
+#list .p small{font-size:12px;font-weight:500;color:var(--mut)}
+.rk{font-weight:600}.rk.fast{color:var(--g)}.rk.mid{color:var(--amz)}.rk.slow{color:var(--r)}
 #list .a{display:flex;flex-direction:column;gap:4px;align-items:flex-end}
 #list a{color:var(--g);font-size:14px}
 #list .x{min-height:36px;font-size:13px;color:var(--mut);border:1px solid var(--line);border-radius:8px;padding:2px 10px}
