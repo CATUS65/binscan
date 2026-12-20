@@ -52,7 +52,11 @@ export async function composePin(code, label) {
   if (label) {
     g.font = `800 ${Math.round(ph * 0.5)}px system-ui,sans-serif`;
     const tw = g.measureText(label).width + 16, th = ph * 0.62;
-    const lx = Math.min(Math.max(4, px + pr + 6), c.width - tw - 4), ly = Math.max(4, py - ph);
+    // label beside the pin, on whichever side has room (never over the pin)
+    let lx = px + pr + 8;
+    if (lx + tw > c.width - 4) lx = px - pr - 8 - tw;
+    lx = Math.max(4, lx);
+    const ly = Math.max(4, py - ph);
     g.fillStyle = '#19e07a'; g.fillRect(lx, ly, tw, th);
     g.fillStyle = '#04140b'; g.fillText(label, lx + 8, ly + th * 0.78);
   }
