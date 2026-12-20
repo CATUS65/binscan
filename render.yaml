@@ -1,0 +1,20 @@
+# One-click deploy on Render (free plan): https://render.com/deploy?repo=https://github.com/CATUS65/binscan
+# Render asks for the two eBay keys during setup (sync: false = you type the value, it is never stored in the repo).
+services:
+  - type: web
+    name: binscan
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PROVIDER
+        value: market
+      - key: EBAY_CLIENT_ID
+        sync: false
+      - key: EBAY_CLIENT_SECRET
+        sync: false
+      - key: NODE_VERSION
+        value: "22"

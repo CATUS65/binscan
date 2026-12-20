@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { classify } from '../web/js/classify.js';
+import { startFakeApis } from './fake-apis.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -19,7 +20,11 @@ let failures = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`); if (!ok) failures++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const server = spawn('node', ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), PROVIDER: 'mock', CACHE_FILE: OUT + 'cache.json' }, stdio: 'inherit' });
+const fake = await startFakeApis(8788);
+try { fs.unlinkSync(OUT + 'cache.json'); } catch {}
+const server = spawn('node', ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), PROVIDER: 'market',
+  EBAY_CLIENT_ID: 'test-client-id', EBAY_CLIENT_SECRET: 'test-client-secret', EBAY_API_BASE: 'http://localhost:8788', UPCITEMDB_BASE: 'http://localhost:8788',
+  CACHE_FILE: OUT + 'cache.json' }, stdio: 'inherit' });
 for (let i = 0; i < 50; i++) { try { await fetch(BASE + '/api/health'); break; } catch { await sleep(100); } }
 
 try {
@@ -58,7 +63,7 @@ try {
     const page = await ctx.newPage();
     page.on('pageerror', e => { console.log('pageerror', e.message); failures++; });
     await page.addInitScript(() => {
-      localStorage.setItem('binscan.settings', JSON.stringify({ minPrice: 40, unitCost: '5', provider: 'mock' }));
+      localStorage.setItem('binscan.settings', JSON.stringify({ v2: true, minPrice: 40, unitCost: '5', provider: 'mock' }));
       window.__hits = 0;
       navigator.vibrate = () => { window.__hits++; return true; };
     });
@@ -125,7 +130,7 @@ try {
     const browser = await chromium.launch();
     const ctx = await browser.newContext({ viewport: { width: 412, height: 915 } });
     const page = await ctx.newPage();
-    await page.addInitScript(base => localStorage.setItem('binscan.settings', JSON.stringify({ minPrice: 30, provider: 'proxy', proxyUrl: base })), BASE);
+    await page.addInitScript(base => localStorage.setItem('binscan.settings', JSON.stringify({ v2: true, minPrice: 30, provider: 'proxy', proxyUrl: base })), BASE);
     await page.goto(BASE + '/');
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.reload(); // now controlled by the service worker (app shell + wasm cached)
@@ -143,12 +148,47 @@ try {
     const on = await page.evaluate(() => window.__binscan.store.counters());
     check(on.pending === 0 && on.consulted >= 10, `back online: queue drained, ${on.consulted} consulted through proxy`);
     const health = await (await fetch(BASE + '/api/health')).json();
-    check(health.stats.lookups >= 10, `proxy did ${health.stats.lookups} lookups, cache ${health.cached}`);
+    check(health.stats.lookups >= 10 && health.provider === 'market', `server (eBay + UPCitemdb) did ${health.stats.lookups} lookups, cache ${health.cached}; fake eBay: ${fake.stats.token} token, ${fake.stats.search} searches`);
+    check(fake.stats.token === 1, 'eBay app token fetched once and reused by the server');
+    await browser.close();
+  }
+
+  /* ---------- E) eBay flow end to end: auto-detected server, "Precio eBay", box price -> conviene ---------- */
+  {
+    const browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2 });
+    page.on('pageerror', e => { console.log('pageerror', e.message); failures++; });
+    await page.addInitScript(() => { if (!localStorage.getItem('binscan.settings')) localStorage.setItem('binscan.settings', JSON.stringify({ minPrice: 20, unitCost: '6' })); });
+    await page.goto(BASE + '/');
+    await page.waitForFunction(() => window.__binscan.store.settings.provider !== 'auto', null, { timeout: 10000 });
+    const prov = await page.evaluate(() => window.__binscan.store.settings.provider);
+    check(prov === 'proxy', `auto-detects the BinScan server -> eBay prices (provider=${prov}), status chip "${await page.textContent('#stProv')}"`);
+    check((await page.textContent('#top')).includes('Precio mínimo eBay') && (await page.textContent('#top')).includes('Precio en caja/mesa'), 'top panel: "Precio mínimo eBay" + "Precio en caja/mesa"');
+    await page.setInputFiles('#fileTest', OUT + 'wide-24.png');
+    await page.waitForFunction(() => { const c = window.__binscan.store.counters(); return c.read > 10 && c.pending === 0; }, null, { timeout: 30000 }).catch(() => {});
+    await page.click('#tabs button[data-view=findView]');
+    await page.check('#showAll');
+    await sleep(400);
+    const txt = await page.textContent('#list');
+    check(/Precio eBay/.test(txt) && /anuncios? nuevos?/.test(txt), 'findings say "Precio eBay" with number of new listings and range');
+    const firstOk = page.locator('#list li.above').first();
+    const before = await firstOk.locator('.deal b').textContent();
+    await firstOk.locator('input.box').fill('500');
+    await firstOk.locator('input.box').press('Enter');
+    await sleep(300);
+    const afterTxt = await page.locator('#list li', { hasText: 'caja $500.00' }).first().locator('.deal b').textContent().catch(() => '');
+    check(/Conviene ✓/.test(before) && /No conviene ✗/.test(afterTxt), `box price comparison: with table price $6 "${before}", with $500 in the box "${afterTxt}"`);
+    await page.uncheck('#showAll');
+    await sleep(300);
+    await page.screenshot({ path: OUT + 'shot-ebay.png' });
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnCsv')]);
+    const csv = fs.readFileSync(await dl.path(), 'utf8');
+    check(csv.split('\n')[0].includes('precio_ebay_mediana') && csv.includes('500'), 'CSV has eBay median, box price and verdict');
     await browser.close();
   }
 
   /* ---------- D) real Keepa API from the browser (CORS + key error handling) ---------- */
-  if (!process.env.SKIP_NET) {
+  if (false) { // Keepa is no longer in the UI (kept as a module for a future Amazon source)
     const browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 412, height: 915 } });
     await page.goto(BASE + '/');
@@ -164,6 +204,7 @@ try {
   }
 } finally {
   server.kill();
+  fake.server.close();
 }
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
 process.exit(failures ? 1 : 0);

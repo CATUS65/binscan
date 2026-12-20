@@ -1,5 +1,7 @@
 // BinScan price proxy: keeps the API key server-side, caches results and rate-limits with a queue.
-// Env: PROVIDER=mock|keepa|upcitemdb   KEEPA_KEY=...   UPCITEMDB_KEY=... (optional; empty = free trial)
+// Env: PROVIDER=market|mock|keepa|upcitemdb
+//      market = price from eBay Browse API (EBAY_CLIENT_ID + EBAY_CLIENT_SECRET, Production keys) + name/photo from UPCitemdb
+//      KEEPA_KEY=...   UPCITEMDB_KEY=... (optional; empty = free trial)
 //      APP_TOKEN=... (optional shared secret, sent by the app as X-App-Token)   ALLOWED_ORIGINS=* (comma list)
 //      PORT=8080   CACHE_FILE=./data/cache.json   CACHE_DAYS=14
 import express from 'express';
@@ -8,20 +10,30 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { providers, RateLimitError, AuthError } from '../web/js/providers/index.js';
 import { classify } from '../web/js/classify.js';
+import { getToken as ebayToken } from '../web/js/providers/ebay.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
-const PROVIDER = (env.PROVIDER || (env.KEEPA_KEY ? 'keepa' : 'mock')).toLowerCase();
+const PROVIDER = (env.PROVIDER || (env.EBAY_CLIENT_ID ? 'market' : env.KEEPA_KEY ? 'keepa' : 'mock')).toLowerCase();
 const PORT = Number(env.PORT || 8080);
 const CACHE_FILE = env.CACHE_FILE || path.join(__dirname, '..', 'data', 'cache.json');
 const CACHE_MS = Number(env.CACHE_DAYS || 14) * 86400000;
 const NOTFOUND_MS = 3 * 86400000;
-const SPACING = { mock: 0, keepa: Number(env.KEEPA_SPACING_MS || 250), upcitemdb: Number(env.UPCITEMDB_SPACING_MS || (env.UPCITEMDB_KEY ? 1100 : 10500)) };
+const CONCURRENCY = Number(env.CONCURRENCY || (PROVIDER === 'market' || PROVIDER === 'ebay' ? 3 : 1));
+const SPACING = { mock: 0, market: 0, ebay: 0, keepa: Number(env.KEEPA_SPACING_MS || 250), upcitemdb: Number(env.UPCITEMDB_SPACING_MS || (env.UPCITEMDB_KEY ? 1100 : 10500)) };
 const WAIT_MS = Number(env.REQUEST_WAIT_MS || 25000);
 const ORIGINS = (env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
 
 if (!providers[PROVIDER] || PROVIDER === 'proxy') { console.error(`Unknown PROVIDER ${PROVIDER}`); process.exit(1); }
-const providerOpts = () => PROVIDER === 'keepa' ? { key: env.KEEPA_KEY || '' } : PROVIDER === 'upcitemdb' ? { key: env.UPCITEMDB_KEY || '' } : {};
+const providerOpts = () => {
+  if (PROVIDER === 'market' || PROVIDER === 'ebay') return {
+    clientId: (env.EBAY_CLIENT_ID || '').trim(), clientSecret: (env.EBAY_CLIENT_SECRET || '').trim(),
+    base: env.EBAY_API_BASE || undefined, marketplace: env.EBAY_MARKETPLACE || 'EBAY_US',
+    upcKey: env.UPCITEMDB_KEY || '', upcBase: env.UPCITEMDB_BASE || undefined, useUpcitemdb: env.USE_UPCITEMDB !== '0'
+  };
+  return PROVIDER === 'keepa' ? { key: env.KEEPA_KEY || '' } : PROVIDER === 'upcitemdb' ? { key: env.UPCITEMDB_KEY || '', base: env.UPCITEMDB_BASE } : {};
+};
+const hasKeys = () => { const o = providerOpts(); return PROVIDER === 'mock' || PROVIDER === 'upcitemdb' || !!(o.key || (o.clientId && o.clientSecret)); };
 
 /* ---------- cache ---------- */
 let cache = {};
@@ -57,33 +69,33 @@ function enqueue(code) {
   return promise;
 }
 
-async function run() {
-  if (running) return;
-  running = true;
+let workers = 0;
+function run() { while (workers < CONCURRENCY && queue.length) { workers++; worker().finally(() => { workers--; if (queue.length) run(); }); } }
+async function worker() {
   while (queue.length) {
     const wait = pausedUntil - Date.now();
     if (wait > 0) await sleep(wait);
-    const code = queue[0];
+    const code = queue.shift();
+    if (!code) break;
     const job = inflight.get(code);
     try {
       const result = await providers[PROVIDER].lookup(code, providerOpts());
       stats.lookups++;
       cache[`${PROVIDER}:${code}`] = { at: Date.now(), result };
       saveCache();
-      queue.shift(); inflight.delete(code);
+      inflight.delete(code);
       job.resolve(result);
       lastError = '';
       pausedUntil = Date.now() + (SPACING[PROVIDER] || 0);
     } catch (e) {
       stats.errors++;
       lastError = e.message;
-      if (e instanceof RateLimitError) { pausedUntil = Date.now() + e.retryAfterMs; continue; } // keep it queued
-      queue.shift(); inflight.delete(code);
+      if (e instanceof RateLimitError) { pausedUntil = Date.now() + e.retryAfterMs; queue.unshift(code); continue; } // keep it queued
+      inflight.delete(code);
       job.reject(e);
       pausedUntil = Date.now() + 2000;
     }
   }
-  running = false;
 }
 
 /* ---------- http ---------- */
@@ -105,8 +117,12 @@ const auth = (req, res, next) => {
   next();
 };
 
-app.get('/api/health', (req, res) => {
-  res.json({ ok: true, provider: PROVIDER, hasKey: PROVIDER === 'mock' || !!(providerOpts().key) || PROVIDER === 'upcitemdb',
+app.get('/api/health', async (req, res) => {
+  let keyCheck = null;
+  if (req.query.check && (PROVIDER === 'market' || PROVIDER === 'ebay') && hasKeys()) {
+    try { await ebayToken({ ...providerOpts(), fetch: globalThis.fetch.bind(globalThis) }); keyCheck = 'ok'; } catch (e) { keyCheck = e.message; }
+  }
+  res.json({ ok: true, provider: PROVIDER, hasKey: hasKeys(), keyCheck,
     queue: queue.length, cached: Object.keys(cache).length, pausedForMs: Math.max(0, pausedUntil - Date.now()), lastError, stats });
 });
 

@@ -4,6 +4,9 @@ import { classify, upcEtoA, gtinCheckOk } from '../web/js/classify.js';
 import * as keepa from '../web/js/providers/keepa.js';
 import * as upc from '../web/js/providers/upcitemdb.js';
 import * as mock from '../web/js/providers/mock.js';
+import * as ebay from '../web/js/providers/ebay.js';
+import * as market from '../web/js/providers/market.js';
+import { startFakeApis } from './fake-apis.mjs';
 import { RateLimitError, AuthError, effectivePrice, rankSpeed } from '../web/js/providers/common.js';
 
 const fakeFetch = (status, body, headers = {}) => async (url, init) => {
@@ -86,4 +89,36 @@ test('upcitemdb: empty -> notfound, 429 -> RateLimitError', async () => {
 test('mock: deterministic', async () => {
   const a = await mock.lookup('012993441012', { delayMs: 0 }), b = await mock.lookup('012993441012', { delayMs: 0 });
   assert.deepEqual(a, b);
+});
+
+test('ebay: app token + gtin search, median of NEW fixed-price items, token cached', async () => {
+  const { server, stats } = await startFakeApis(18901);
+  try {
+    const o = { clientId: 'test-client-id', clientSecret: 'test-client-secret', base: 'http://localhost:18901' };
+    let code = null;
+    for (let i = 0; i < 200 && !code; i++) { const c = String(100000000000 + i); const r = await ebay.lookup(c, o); if (r.price != null) code = { c, r }; }
+    assert.ok(code, 'some code has a price');
+    const { r } = code;
+    assert.equal(r.source, 'ebay');
+    assert.ok(r.extra.ebay.count >= 2 && r.extra.ebay.min <= r.price && r.price <= r.extra.ebay.max);
+    assert.match(r.url, /ebay\.com\/sch\/.*LH_BIN=1&LH_ItemCondition=1000/);
+    assert.equal(stats.token, 1, 'token requested once and reused');
+    await assert.rejects(ebay.lookup('1', { ...o, clientId: 'x', clientSecret: 'y' }), AuthError);
+    await assert.rejects(ebay.lookup('1', { base: o.base }), AuthError);
+  } finally { server.close(); }
+});
+test('ebay: median', () => {
+  assert.equal(ebay.median([10, 30, 20]), 20);
+  assert.equal(ebay.median([10, 20, 30, 40]), 25);
+  assert.equal(ebay.median([]), null);
+});
+test('market: eBay price + UPCitemdb title when available', async () => {
+  const { server } = await startFakeApis(18902);
+  try {
+    const o = { clientId: 'test-client-id', clientSecret: 'test-client-secret', base: 'http://localhost:18902', upcBase: 'http://localhost:18902' };
+    const r = await market.lookup('012993441012', o);
+    assert.ok(['ebay', 'ebay+upcitemdb'].includes(r.source));
+    if (r.source === 'ebay+upcitemdb') assert.match(r.title, /UPCitemdb/);
+    assert.ok(r.extra.ebay);
+  } finally { server.close(); }
 });

@@ -12,35 +12,37 @@ y marca en verde los que superan tu precio mínimo.
 | Filtro anti-lecturas falsas: un código debe leerse en ≥2 cuadros (3 para EAN-8/UPC-E) y se descartan EAN-8/UPC-E parciales encima de otro código | `web/js/app.js` |
 | Clasificación: UPC/EAN/ISBN = consultable; Amazon `X00…` (FNSKU), `LPN…`, ASIN = "sin precio", sin gastar consultas | `web/js/classify.js` |
 | Caché persistente (IndexedDB) + cola offline con reintentos y respeto de límites | `web/js/store.js`, `web/js/db.js` |
-| Proveedores de precio (mismo código en navegador y servidor): Keepa, UPCitemdb, Demo, Servidor | `web/js/providers/` |
+| Proveedores de precio (mismo código en navegador y servidor): eBay + UPCitemdb (market), Demo; Keepa disponible | `web/js/providers/` |
 | Proxy Node/Express (guarda la key, cachea, cola con límite de ritmo; también sirve la app) | `server/index.js` |
 
 Para migrar a Capacitor + ML Kit: crear `web/js/detector/mlkit.js` con la misma interfaz
 (`init()`, `detect(source,w,h)` → `[{text, format, points}]`) y elegirlo en `detector/index.js`.
 
-## Proveedores (verificado contra las APIs reales, dic-2026)
-- **Keepa** (recomendado, precio real de Amazon): `GET https://api.keepa.com/product?key=…&domain=1&code=UPC&stats=1`.
-  Acepta llamadas directas desde el navegador (CORS `*`), así que basta pegar la key en ⚙︎ Ajustes.
-  Compara con el mínimo el **promedio de 90 días** (o el precio actual, a elección en Ajustes); prioridad Amazon → Buy Box → Nuevo → Nuevo FBA → lista.
-  Muestra además precio de usado, ranking de ventas (rápido ≤50k, medio ≤250k, lento) y vendidos/mes. Si un UPC tiene varios ASIN, toma el de mayor precio.
-- **UPCitemdb**: no incluye precios de Amazon (usa la mediana de ofertas nuevas de otras tiendas).
-  El plan gratis (100/día por IP, 6/min) solo permite CORS desde su propio sitio, así que se usa **a través del servidor**.
-  Con key paga (DEV/PRO) funciona directo desde la app.
-- **Demo**: precios falsos y deterministas para probar sin key.
+## Precios: eBay (mercado) + UPCitemdb (nombre/foto)
+- **Precio eBay** = mediana de los anuncios **nuevos** con **precio fijo** ("Cómpralo ya") en ebay.com para ese UPC/EAN/ISBN
+  (Browse API `item_summary/search?gtin=…&filter=buyingOptions:{FIXED_PRICE},conditionIds:{1000},priceCurrency:USD`, token de aplicación).
+  Si no hay nuevos, muestra como referencia la mediana de otros estados (no se usa como precio).
+- **Nombre e imagen**: UPCitemdb plan gratis (máx. 6/min y 100/día por IP); si no responde, se usan título y foto del anuncio de eBay.
+- **¿Conviene?** ganancia estimada = precio eBay − comisión eBay (13,6 % + $0,40, editable) − precio en caja/mesa. Sin envío.
+  El precio en caja/mesa general va arriba; cada hallazgo tiene su propio campo para el precio de la etiqueta.
+- eBay **no** acepta llamadas desde el navegador (sin CORS, verificado) y el Client Secret debe quedar privado:
+  por eso las consultas pasan por el servidor `server/` (proveedor `market`).
+- Intercambiable: `web/js/providers/market.js` → `priceSources`. Para sumar Amazon, agregar un módulo con `lookup(code, opts)`
+  que devuelva `{status, price, title, image, url, extra}` (ver `keepa.js`, ya incluido).
 
-## Servidor (opcional) en Railway
-Sirve la app + `/api/lookup?code=` + `/api/health`. Variables:
-`PROVIDER` (`keepa` | `upcitemdb` | `mock`), `KEEPA_KEY`, `UPCITEMDB_KEY` (vacío = plan gratis), `APP_TOKEN` (opcional),
-`ALLOWED_ORIGINS` (por defecto `*`), `CACHE_DAYS` (14).
-Railway: *New Project → Deploy from GitHub repo* → elegir este repo → *Variables* → agregar las de arriba → *Settings → Networking → Generate Domain*.
-En la app: ⚙︎ Ajustes → Fuente de precios "Mi servidor" (URL vacía si abrís la app desde el dominio de Railway).
+## Servidor en Render (gratis)
+Botón: https://render.com/deploy?repo=https://github.com/CATUS65/binscan (usa `render.yaml`; pide `EBAY_CLIENT_ID` y `EBAY_CLIENT_SECRET`).
+La dirección que da Render (`https://….onrender.com`) **es la app completa**: abrirla en el celular.
+El plan gratis se duerme tras 15 min sin uso; la primera consulta después tarda ~1 min.
+Variables opcionales: `UPCITEMDB_KEY`, `APP_TOKEN`, `ALLOWED_ORIGINS`, `CACHE_DAYS`, `USE_UPCITEMDB=0`, `EBAY_MARKETPLACE` (EBAY_US).
+`/api/health?check=1` prueba las claves de eBay.
 
 ## Desarrollo y pruebas
 ```bash
 npm install
 npm run dev                 # http://localhost:8080 (modo demo)
 node test/make-scenes.mjs   # genera mesas sintéticas con 12/20/24 cajas + etiquetas Amazon y un video panorámico
-npm test                    # unit tests + e2e en Chromium (foto, cámara falsa con video, offline, Keepa real)
+npm test                    # unit tests + e2e en Chromium (foto, cámara falsa, offline, eBay/UPCitemdb simulados)
 ```
 Resultados de la última corrida: 12/12 y 24/24 códigos en un solo cuadro; con cámara en vivo 5,0 cuadros/s y hasta 15 códigos por cuadro,
 0 falsos positivos, cola offline que se vacía al volver la conexión.
