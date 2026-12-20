@@ -9,11 +9,11 @@ import { RateLimitError, AuthError, NetworkError, notFound, amazonUrl, safeFetch
 
 export const id = 'upcitemdb';
 
-export async function lookup(code, { key = '', fetch: f = globalThis.fetch.bind(globalThis) } = {}) {
+export async function lookup(code, { key = '', base: host = 'https://api.upcitemdb.com', fetch: f = globalThis.fetch.bind(globalThis) } = {}) {
   if (!key && typeof window !== 'undefined') {
     throw new AuthError('El plan gratis de UPCitemdb no se puede usar directo desde el navegador (lo bloquea UPCitemdb). Usá Keepa, una key paga de UPCitemdb, o el servidor BinScan');
   }
-  const base = key ? 'https://api.upcitemdb.com/prod/v1/lookup' : 'https://api.upcitemdb.com/prod/trial/lookup';
+  const base = key ? `${host}/prod/v1/lookup` : `${host}/prod/trial/lookup`;
   const headers = { Accept: 'application/json' };
   if (key) { headers.user_key = key; headers.key_type = '3scale'; }
   const res = await safeFetch(f, `${base}?upc=${encodeURIComponent(code)}`, { headers });

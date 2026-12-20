@@ -15,8 +15,8 @@
 </head>
 <body>
 <header id="top">
-  <label class="fld"><span>Precio mínimo</span><div class="money"><b>$</b><input id="minPrice" type="number" inputmode="decimal" min="0" step="0.5"></div></label>
-  <label class="fld"><span>Costo x unidad (opcional)</span><div class="money"><b>$</b><input id="unitCost" type="number" inputmode="decimal" min="0" step="0.25" placeholder="—"></div></label>
+  <label class="fld"><span>Precio mínimo eBay</span><div class="money"><b>$</b><input id="minPrice" type="number" inputmode="decimal" min="0" step="0.5"></div></label>
+  <label class="fld"><span>Precio en caja/mesa</span><div class="money"><b>$</b><input id="unitCost" type="number" inputmode="decimal" min="0" step="0.25" placeholder="—"></div></label>
   <button id="btnSettings" class="icon" aria-label="Ajustes"><svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7m7.4-2.5.1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L15 3h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L6.5 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.6a7 7 0 0 0 1.7-1l2.5 1 2-3.5z"/></svg></button>
 </header>
 <div id="stats"><span id="stRead">0 leídos</span><span id="stAbove" class="g">0 sobre mín.</span><span id="stQueue">0 en cola</span><span id="stNoPrice">0 sin precio</span><span id="stProv"></span></div>
@@ -66,18 +66,16 @@
     <h2>Ajustes</h2>
     <label>Fuente de precios
       <select id="provider">
-        <option value="mock">Demo (precios falsos, sin API key)</option>
-        <option value="keepa">Keepa (precio de Amazon) — recomendado</option>
-        <option value="upcitemdb">UPCitemdb (key paga; el plan gratis va por el servidor)</option>
-        <option value="proxy">Mi servidor BinScan (proxy)</option>
+        <option value="auto">Automático (servidor BinScan si existe)</option>
+        <option value="proxy">Precio de mercado eBay (servidor BinScan)</option>
+        <option value="mock">Demo (precios falsos)</option>
       </select>
     </label>
-    <div data-p="keepa"><label>API key de Keepa<input id="keepaKey" type="password" autocomplete="off" spellcheck="false" placeholder="pegá acá tu API key de Keepa"></label><p class="small muted">Se consigue en keepa.com → menú API (requiere suscripción a la API). Queda guardada solo en este celular.</p></div>
-    <div data-p="upcitemdb"><label>API key de UPCitemdb (plan DEV o PRO)<input id="upcKey" type="password" autocomplete="off" spellcheck="false" placeholder="user_key de upcitemdb.com"></label><p class="small muted">UPCitemdb no incluye precios de Amazon: usa el precio típico de otras tiendas. El plan gratis (100/día) solo funciona a través del servidor BinScan.</p></div>
-    <div data-p="proxy"><label>URL del servidor<input id="proxyUrl" type="url" placeholder="vacío = este mismo sitio"></label><label>Token de la app (si configuraste APP_TOKEN)<input id="proxyToken" type="password" autocomplete="off"></label></div>
-    <label>Precio a comparar con el mínimo (Keepa)
-      <select id="priceMode"><option value="avg90">Promedio últimos 90 días (recomendado)</option><option value="current">Precio actual en Amazon</option></select>
-    </label>
+    <div data-p="proxy auto"><label>URL del servidor BinScan<input id="proxyUrl" type="url" placeholder="vacío = este mismo sitio"></label><label>Token de la app (solo si configuraste APP_TOKEN)<input id="proxyToken" type="password" autocomplete="off"></label></div>
+    <p class="small muted">Las claves de eBay se guardan en el servidor, nunca en el celular. El precio eBay es la mediana de los anuncios nuevos con "Cómpralo ya" (precio fijo) en ebay.com.</p>
+    <label>Comisión de eBay al vender (%)<input id="feePct" type="number" inputmode="decimal" min="0" max="50" step="0.1"></label>
+    <label>Cargo fijo de eBay por venta (USD)<input id="feeFixed" type="number" inputmode="decimal" min="0" step="0.05"></label>
+    <label>Ganancia mínima para "Conviene" (USD)<input id="minProfit" type="number" inputmode="decimal" min="0" step="0.5"></label>
     <button type="button" id="btnTestKey" class="ghost">Probar conexión</button> <span id="testOut" class="small"></span>
     <hr>
     <label>Detector

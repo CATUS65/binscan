@@ -1,10 +1,11 @@
 // App state: price cache, session sightings, lookup queue (offline tolerant, rate limited).
 import { db } from './db.js';
+import { DEFAULT_SERVER } from './config.js';
 import { classify } from './classify.js';
 import { providers, RateLimitError, AuthError, NetworkError, effectivePrice } from './providers/index.js';
 
 const DEFAULTS = {
-  minPrice: 25, unitCost: '', provider: 'mock', keepaKey: '', upcKey: '', proxyUrl: '', proxyToken: '',
+  minPrice: 25, unitCost: '', provider: 'auto', feePct: 13.6, feeFixed: 0.4, minProfit: 5, keepaKey: '', upcKey: '', proxyUrl: '', proxyToken: '',
   priceMode: 'avg90', table: 1, sortBy: 'price', detector: 'auto', hiRes: false, sound: true, vibrate: true, cacheDays: 14, session: 1, sessionStarted: Date.now()
 };
 
@@ -16,6 +17,7 @@ export class Store extends EventTarget {
     super();
     this.settings = { ...DEFAULTS };
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('binscan.settings') || '{}')); } catch {}
+    if (!this.settings.v2) { this.settings.v2 = true; this.settings.provider = 'auto'; } // v2: eBay replaces Keepa
     this.codes = new Map();      // code -> cache record
     this.seen = new Map();       // code -> sighting (current session)
     this.queue = [];             // codes waiting for lookup (FIFO)
@@ -24,6 +26,23 @@ export class Store extends EventTarget {
     this.blocked = '';           // auth / config problem message
     this.lastError = '';
     this.alerted = new Set();
+  }
+
+  // 'auto': use the BinScan server (eBay prices) if there is one, otherwise the demo.
+  async resolveProvider() {
+    if (this.settings.provider !== 'auto') return;
+    const base = (this.settings.proxyUrl || DEFAULT_SERVER || location.origin).replace(/\/+$/, '');
+    let ok = false;
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 70000); // a sleeping free server can take ~1 min to wake up
+      const r = await fetch(base + '/api/health', { signal: ctl.signal }); clearTimeout(t);
+      const j = r.ok ? await r.json() : null;
+      ok = !!(j && j.ok && j.provider && j.provider !== 'mock');
+      if (j && j.ok && !j.hasKey) this.blocked = 'El servidor BinScan no tiene cargadas las claves de eBay';
+    } catch {}
+    this.settings.provider = ok ? 'proxy' : 'mock';
+    if (ok && !this.settings.proxyUrl && base !== location.origin) this.settings.proxyUrl = base;
+    localStorage.setItem('binscan.settings', JSON.stringify(this.settings));
   }
 
   async load() {
@@ -37,7 +56,7 @@ export class Store extends EventTarget {
     // Re-queue whatever was pending when the app closed
     for (const s of this.seen.values()) if (s.kind === 'product') this.ensureLookup(s.code, false);
     window.addEventListener('online', () => { this.pausedUntil = 0; this.pump(); });
-    this.pump();
+    this.resolveProvider().then(() => { this.pump(); this.emit(); });
     this.emit();
   }
 
@@ -47,6 +66,7 @@ export class Store extends EventTarget {
     localStorage.setItem('binscan.settings', JSON.stringify(this.settings));
     if (providerChanged) {
       this.blocked = ''; this.pausedUntil = 0;
+      if (this.settings.provider === 'auto') this.resolveProvider().then(() => { this.pump(); this.emit(); });
       // Retry codes that failed because of configuration
       for (const s of this.seen.values()) if (s.kind === 'product') this.ensureLookup(s.code, false);
       this.pump();
@@ -110,6 +130,14 @@ export class Store extends EventTarget {
     this.dispatchEvent(new CustomEvent('hit', { detail: { code, rec: this.codes.get(code) } }));
   }
 
+  setBoxPrice(code, value) {
+    const s = this.seen.get(code);
+    if (!s) return;
+    s.boxPrice = value === '' || value == null ? null : Number(value);
+    db.putSighting(s).catch(() => {});
+    this.emit();
+  }
+
   setSnap(code, url) {
     const s = this.seen.get(code);
     if (!s || !url) return;
@@ -156,9 +184,9 @@ export class Store extends EventTarget {
     return { read, consulted, above, noPrice, amazon, pending };
   }
 
-  providerOpts() {
+  providerOpts(p) {
     const s = this.settings;
-    switch (s.provider) {
+    switch (p || s.provider) {
       case 'keepa': return { key: s.keepaKey.trim() };
       case 'upcitemdb': return { key: s.upcKey.trim() };
       case 'proxy': return { baseUrl: s.proxyUrl.trim(), token: s.proxyToken.trim() };
@@ -171,7 +199,7 @@ export class Store extends EventTarget {
     this.busy = true;
     try {
       while (this.queue.length) {
-        if (this.blocked) break;
+        if (this.blocked || this.settings.provider === 'auto') break;
         if (navigator.onLine === false) { this.lastError = 'Sin conexión: los códigos quedan en cola'; break; }
         const wait = this.pausedUntil - Date.now();
         if (wait > 0) { setTimeout(() => this.pump(), wait); break; }
