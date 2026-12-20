@@ -1,0 +1,357 @@
+import { Store } from './store.js';
+import { Camera } from './camera.js';
+import { createDetector } from './detector/index.js';
+import { providers } from './providers/index.js';
+
+const $ = id => document.getElementById(id);
+const store = new Store();
+const cam = new Camera($('video'));
+const overlay = $('overlay');
+const octx = overlay.getContext('2d');
+const VERSION = '1.0.0';
+
+let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
+const tracks = new Map(); // code -> {pts, t, kind, label}
+const candidates = new Map(), confirmed = new Set();
+setInterval(() => { const t = performance.now(); for (const [k, c] of candidates) if (t - c.t > 5000) candidates.delete(k); }, 5000);
+const perf = { frames: 0, last: performance.now(), fps: 0, ms: 0, count: 0, totalDetections: 0, maxPerFrame: 0 };
+window.__binscan = { store, perf, tracks, get detector() { return detector && detector.name; } };
+
+const money = v => v == null || !isFinite(v) ? '—' : '$' + Number(v).toFixed(2);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------- top fields ---------- */
+function bindTop() {
+  $('minPrice').value = store.settings.minPrice;
+  $('unitCost').value = store.settings.unitCost;
+  $('minPrice').addEventListener('input', e => store.saveSettings({ minPrice: Number(e.target.value || 0) }));
+  $('unitCost').addEventListener('input', e => store.saveSettings({ unitCost: e.target.value }));
+}
+
+/* ---------- detection loop ---------- */
+const INTERVAL = 200; // ~5 frames per second
+async function ensureDetector() {
+  if (detector && detector.mode === store.settings.detector) return detector;
+  if (detector) detector.dispose();
+  detector = await createDetector(store.settings.detector);
+  detector.mode = store.settings.detector;
+  return detector;
+}
+
+// A short symbology (EAN-8 / UPC-E) decoded on top of a longer code is almost always a partial misread.
+function bbox(pts) { const xs = pts.map(p => p.x), ys = pts.map(p => p.y); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; }
+function dropPartialReads(found) {
+  const long = found.filter(f => !/EAN8|UPCE/i.test(f.format)).map(f => bbox(f.points));
+  if (!long.length) return found;
+  return found.filter(f => {
+    if (!/EAN8|UPCE/i.test(f.format)) return true;
+    const [x0, y0, x1, y1] = bbox(f.points); const pad = Math.max(x1 - x0, y1 - y0) * 0.5;
+    return !long.some(b => x0 < b[2] + pad && x1 > b[0] - pad && y0 < b[3] + pad && y1 > b[1] - pad);
+  });
+}
+
+async function scanOnce(source, w, h, opts = {}) {
+  const t0 = performance.now();
+  const found = dropPartialReads(await detector.detect(source, w, h, opts));
+  const now = performance.now();
+  perf.ms = now - t0; perf.count = found.length; perf.totalDetections += found.length;
+  perf.maxPerFrame = Math.max(perf.maxPerFrame, found.length);
+  perf.frames++;
+  if (now - perf.last > 1000) { perf.fps = perf.frames * 1000 / (now - perf.last); perf.frames = 0; perf.last = now; }
+  for (const f of found) {
+    // Consensus filter: in live video a code must be read in >= 2 frames (3 for EAN-8/UPC-E, which misread
+    // more easily) before it counts, so a one-off misread never wastes an API query. Photos: 1 read.
+    const need = opts.single ? 1 : (/EAN8|UPCE/i.test(f.format) ? 3 : 2);
+    const k = f.text;
+    const cand = candidates.get(k) || { n: 0, t: now };
+    if (now - cand.t > 4000) cand.n = 0;
+    cand.n++; cand.t = now;
+    candidates.set(k, cand);
+    if (cand.n < need && !confirmed.has(k)) continue;
+    confirmed.add(k);
+    const c = store.onDetected(f.text, f.format);
+    if (c.kind === 'other') continue;
+    tracks.set(c.code, { pts: f.points, t: now, kind: c.kind, label: c.label });
+  }
+  return found;
+}
+
+async function loop() {
+  if (!scanning) return;
+  const t0 = performance.now();
+  const v = $('video');
+  if (v.readyState >= 2 && v.videoWidth && !document.hidden && $('scanView').classList.contains('active')) {
+    srcW = v.videoWidth; srcH = v.videoHeight;
+    try { await scanOnce(v, srcW, srcH, { maxSide: store.settings.hiRes ? 3840 : 1920 }); } catch (e) { console.warn(e); }
+  }
+  setTimeout(loop, Math.max(0, INTERVAL - (performance.now() - t0)));
+}
+
+/* ---------- overlay ---------- */
+const COLORS = { above: '#19e07a', below: '#ff4d4d', pending: '#b9c2bd', noprice: '#6b7570', amazon: '#ffb020' };
+function mapPt(p) {
+  const cw = overlay.clientWidth, ch = overlay.clientHeight;
+  const s = fit === 'cover' ? Math.max(cw / srcW, ch / srcH) : Math.min(cw / srcW, ch / srcH);
+  return { x: (cw - srcW * s) / 2 + p.x * s, y: (ch - srcH * s) / 2 + p.y * s };
+}
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = overlay.clientWidth * dpr, h = overlay.clientHeight * dpr;
+  if (overlay.width !== w || overlay.height !== h) { overlay.width = w; overlay.height = h; }
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  octx.clearRect(0, 0, w, h);
+  const now = performance.now();
+  const keep = still ? Infinity : 700;
+  if (srcW) for (const [code, tr] of tracks) {
+    if (now - tr.t > keep) { tracks.delete(code); continue; }
+    const v = store.verdict(code, tr.kind);
+    const col = COLORS[v];
+    const pts = tr.pts.map(mapPt);
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    let x0 = Math.min(...xs) - 8, x1 = Math.max(...xs) + 8, y0 = Math.min(...ys) - 8, y1 = Math.max(...ys) + 8;
+    if (y1 - y0 < 30) { const c = (y0 + y1) / 2; y0 = c - 15; y1 = c + 15; }
+    octx.lineWidth = v === 'above' ? 5 : 3;
+    octx.strokeStyle = col;
+    octx.fillStyle = v === 'above' ? 'rgba(25,224,122,.18)' : v === 'below' ? 'rgba(0,0,0,.35)' : 'rgba(0,0,0,.12)';
+    octx.beginPath(); octx.roundRect ? octx.roundRect(x0, y0, x1 - x0, y1 - y0, 8) : octx.rect(x0, y0, x1 - x0, y1 - y0);
+    octx.fill(); octx.stroke();
+    const p = store.price(code);
+    const txt = tr.kind === 'amazon' ? `${tr.label} · sin precio` : v === 'pending' ? 'consultando…' : v === 'noprice' ? 'sin precio' : money(p);
+    octx.font = `700 ${v === 'above' ? 18 : 14}px system-ui,sans-serif`;
+    const tw = octx.measureText(txt).width + 12;
+    const lx = Math.min(Math.max(2, x0), overlay.clientWidth - tw - 2), ly = Math.max(26, y0);
+    octx.fillStyle = col;
+    octx.fillRect(lx, ly - 24, tw, 24);
+    octx.fillStyle = v === 'below' || v === 'noprice' ? '#fff' : '#04140b';
+    octx.fillText(txt, lx + 6, ly - 6);
+  }
+  $('fps').textContent = scanning ? `${perf.fps.toFixed(1)} fps · ${perf.count} cód. · ${Math.round(perf.ms)} ms · ${detector ? detector.name : ''}` : '';
+  requestAnimationFrame(draw);
+}
+
+/* ---------- alerts ---------- */
+let actx = null;
+function beep() {
+  if (!store.settings.sound) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'square'; o.frequency.value = 1320;
+    g.gain.setValueAtTime(0.0001, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.25, actx.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.16);
+    o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.17);
+  } catch {}
+}
+store.addEventListener('hit', () => {
+  beep();
+  if (store.settings.vibrate && navigator.vibrate) navigator.vibrate([80, 40, 80]);
+});
+
+/* ---------- camera start ---------- */
+async function startCamera() {
+  $('camMsg').hidden = true;
+  still = null; fit = 'cover'; $('video').style.display = '';
+  try {
+    if (actx && actx.state === 'suspended') actx.resume();
+    else if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch {} }
+    const [info] = await Promise.all([cam.start({ hiRes: store.settings.hiRes }), ensureDetector()]);
+    srcW = info.width; srcH = info.height;
+    $('btnTorch').hidden = !info.torch;
+    if (info.zoom) {
+      const z = $('zoom');
+      z.min = info.zoom.min; z.max = Math.min(info.zoom.max, 10); z.step = info.zoom.step; z.value = info.zoom.value;
+      $('zoomVal').textContent = Number(z.value).toFixed(1) + '×';
+      $('zoomBox').hidden = false;
+    }
+    $('about').textContent = `BinScan ${VERSION} · cámara ${info.width}×${info.height} · detector ${detector.name}`;
+    wakeLock();
+    if (!scanning) { scanning = true; loop(); }
+  } catch (e) {
+    $('camMsg').hidden = false;
+    showBanner(e && e.name === 'NotAllowedError' ? 'Permiso de cámara denegado. Habilitalo en los ajustes del navegador para este sitio.' : `No se pudo abrir la cámara: ${e.message || e}`, '', 60000);
+  }
+}
+
+let lock = null;
+async function wakeLock() {
+  try { if ('wakeLock' in navigator && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && scanning) wakeLock(); });
+
+$('btnStart').addEventListener('click', startCamera);
+$('btnTorch').addEventListener('click', async () => {
+  const ok = await cam.setTorch(!cam.torchOn);
+  if (ok) $('btnTorch').classList.toggle('on', cam.torchOn);
+});
+$('zoom').addEventListener('input', e => { $('zoomVal').textContent = Number(e.target.value).toFixed(1) + '×'; cam.setZoom(Number(e.target.value)); });
+$('scanView').addEventListener('click', e => {
+  if (!scanning || still || e.target.closest('#camCtl,#camMsg')) return;
+  const r = overlay.getBoundingClientRect();
+  const cx = e.clientX - r.left, cy = e.clientY - r.top;
+  const s = Math.max(r.width / srcW, r.height / srcH);
+  const x = (cx - (r.width - srcW * s) / 2) / s / srcW, y = (cy - (r.height - srcH * s) / 2) / s / srcH;
+  cam.focusAt(Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y)));
+  const ring = $('focusRing');
+  ring.style.left = cx + 'px'; ring.style.top = cy + 'px';
+  ring.classList.add('show'); setTimeout(() => ring.classList.remove('show'), 900);
+});
+
+/* ---------- photo test (no camera) ---------- */
+$('fileTest').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const bmp = await createImageBitmap(file);
+  await ensureDetector();
+  $('camMsg').hidden = true;
+  // show the photo on the video layer
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  c.getContext('2d').drawImage(bmp, 0, 0);
+  const v = $('video'); v.srcObject = null; v.style.display = 'none';
+  let img = $('stillImg');
+  if (!img) { img = document.createElement('img'); img.id = 'stillImg'; img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000'; $('scanView').insertBefore(img, overlay); }
+  img.src = c.toDataURL('image/jpeg', 0.9);
+  still = bmp; fit = 'contain'; srcW = bmp.width; srcH = bmp.height; tracks.clear();
+  const found = await scanOnce(c, bmp.width, bmp.height, { maxSide: 4096, single: true });
+  showBanner(`Foto: ${found.length} código(s) detectados.`, 'warn', 4000);
+});
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === b.dataset.view));
+  if (b.dataset.view === 'findView') renderFindings();
+}));
+
+/* ---------- findings ---------- */
+function margin(price) {
+  const cost = parseFloat(store.settings.unitCost);
+  if (!isFinite(cost) || price == null) return '';
+  const m = price - cost;
+  return `margen ${m >= 0 ? '+' : ''}${money(m).replace('$-', '-$')} (${cost > 0 ? Math.round(m / cost * 100) + '%' : '∞'})`;
+}
+function renderFindings() {
+  const all = $('showAll').checked;
+  const items = store.findings({ all });
+  $('list').innerHTML = items.map(({ sighting: s, rec, verdict }) => {
+    const r = (rec && rec.result) || {};
+    const t = new Date(s.firstSeen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const img = r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<img alt="">';
+    return `<li class="${verdict}${s.dismissed ? ' dis' : ''}">${img}
+      <div><div class="p">${verdict === 'pending' ? '…' : money(r.price)}</div><div class="t">${esc(r.title || 'Sin datos')}</div>
+      <div class="m">${esc(s.label)} ${esc(s.code)} · ${t}${margin(r.price) ? ' · ' + esc(margin(r.price)) : ''}</div></div>
+      <div class="a"><a href="${esc(r.url || 'https://www.amazon.com/s?k=' + s.code)}" target="_blank" rel="noopener">Amazon ↗</a>
+      <button class="x" data-code="${esc(s.code)}">${s.dismissed ? 'Restaurar' : 'Descartar'}</button></div></li>`;
+  }).join('');
+  $('empty').hidden = items.length > 0;
+}
+$('list').addEventListener('click', e => {
+  const b = e.target.closest('button.x');
+  if (!b) return;
+  const s = store.seen.get(b.dataset.code);
+  store.dismiss(b.dataset.code, !(s && s.dismissed));
+});
+$('showAll').addEventListener('change', renderFindings);
+
+$('btnCsv').addEventListener('click', () => {
+  const rows = [['codigo', 'tipo', 'titulo', 'marca', 'precio_usd', 'costo_unidad', 'margen_usd', 'estado', 'descartado', 'hora', 'asin', 'url', 'fuente']];
+  const cost = parseFloat(store.settings.unitCost);
+  for (const { sighting: s, rec, verdict } of store.findings({ all: true })) {
+    const r = (rec && rec.result) || {};
+    rows.push([s.code, s.label, r.title || '', r.brand || '', r.price ?? '', isFinite(cost) ? cost : '', isFinite(cost) && r.price != null ? (r.price - cost).toFixed(2) : '',
+      verdict === 'above' ? 'sobre_minimo' : verdict === 'below' ? 'bajo_minimo' : verdict, s.dismissed ? 'si' : 'no',
+      new Date(s.firstSeen).toLocaleString(), r.asin || '', r.url || '', r.source || '']);
+  }
+  for (const s of store.seen.values()) if (s.kind === 'amazon') rows.push([s.code, s.label, '', '', '', '', '', 'sin_precio_amazon', 'no', new Date(s.firstSeen).toLocaleString(), '', '', '']);
+  const csv = '\ufeff' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `binscan-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+
+/* ---------- status ---------- */
+let bannerTimer = null;
+function showBanner(msg, cls = '', ms = 0) {
+  const b = $('banner');
+  b.textContent = msg; b.className = cls; b.hidden = !msg;
+  clearTimeout(bannerTimer);
+  bannerTimer = ms ? setTimeout(() => { b.hidden = true; bannerTimer = null; }, ms) : null;
+}
+const PROV_NAMES = { mock: 'Demo', keepa: 'Keepa', upcitemdb: 'UPCitemdb', proxy: 'Servidor' };
+let renderQueued = false;
+function renderStatus() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    const c = store.counters();
+    $('stRead').textContent = `${c.read} leídos`;
+    $('stAbove').textContent = `${c.above} sobre mín.`;
+    $('stQueue').textContent = `${c.pending} en cola`;
+    $('stNoPrice').textContent = `${c.noPrice} sin precio`;
+    $('stProv').textContent = PROV_NAMES[store.settings.provider] + (navigator.onLine === false ? ' · offline' : '');
+    $('cRead').textContent = c.read; $('cDone').textContent = c.consulted; $('cAbove').textContent = c.above; $('cNo').textContent = c.noPrice;
+    $('badge').textContent = c.above;
+    if (store.blocked) showBanner(`${store.blocked} — tocá ⚙︎ Ajustes para corregirlo.`);
+    else if (store.settings.provider === 'mock' && !sessionStorage.getItem('mockWarned')) { sessionStorage.setItem('mockWarned', 1); showBanner('Modo demo: los precios son falsos. Pegá tu API key en ⚙︎ Ajustes.', 'warn', 6000); }
+    else if (store.lastError && c.pending) showBanner(store.lastError, 'warn');
+    else if (!bannerTimer) showBanner('');
+    if ($('findView').classList.contains('active')) renderFindings();
+  });
+}
+store.addEventListener('change', renderStatus);
+window.addEventListener('online', renderStatus);
+window.addEventListener('offline', () => { store.lastError = 'Sin conexión: los códigos quedan en cola'; renderStatus(); });
+setInterval(renderStatus, 2000);
+
+/* ---------- settings ---------- */
+const dlg = $('settings');
+const SET_IDS = ['provider', 'keepaKey', 'upcKey', 'proxyUrl', 'proxyToken', 'detector', 'hiRes', 'sound', 'vibrate', 'cacheDays'];
+function syncProviderBlocks() {
+  dlg.querySelectorAll('[data-p]').forEach(d => { d.hidden = d.dataset.p !== $('provider').value; });
+}
+$('btnSettings').addEventListener('click', () => {
+  for (const id of SET_IDS) { const el = $(id); if (el.type === 'checkbox') el.checked = !!store.settings[id]; else el.value = store.settings[id] ?? ''; }
+  syncProviderBlocks(); $('testOut').textContent = '';
+  dlg.showModal();
+});
+$('provider').addEventListener('change', syncProviderBlocks);
+function readSettings() {
+  const patch = {};
+  for (const id of SET_IDS) { const el = $(id); patch[id] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value || 0) : el.value.trim(); }
+  if (!patch.cacheDays) patch.cacheDays = 14;
+  return patch;
+}
+dlg.addEventListener('close', async () => {
+  const before = { ...store.settings };
+  store.saveSettings(readSettings());
+  if (scanning && (before.hiRes !== store.settings.hiRes || before.detector !== store.settings.detector)) { scanning = false; await startCamera(); }
+  if (!store.blocked) showBanner('');
+});
+$('btnTestKey').addEventListener('click', async () => {
+  const out = $('testOut');
+  store.saveSettings(readSettings());
+  out.textContent = 'Probando…';
+  try {
+    const r = await providers[store.settings.provider].lookup('885909950805', store.providerOpts()); // Apple TV remote UPC
+    out.textContent = r.status === 'found' ? `OK ✓ (${r.title.slice(0, 40)} ${money(r.price)})` : 'Conecta OK ✓ (código de prueba sin resultados)';
+  } catch (e) { out.textContent = `Error: ${e.message}`; }
+});
+$('btnNewSession').addEventListener('click', async () => { await store.newSession(); tracks.clear(); renderFindings(); $('testOut').textContent = 'Nueva sesión iniciada.'; });
+$('btnClearCache').addEventListener('click', async () => { await store.clearCache(); $('testOut').textContent = 'Caché borrada.'; });
+
+/* ---------- boot ---------- */
+bindTop();
+requestAnimationFrame(draw);
+store.load().then(renderStatus);
+$('about').textContent = `BinScan ${VERSION}`;
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+// If camera permission was already granted, start right away.
+(async () => {
+  try {
+    const p = navigator.permissions && await navigator.permissions.query({ name: 'camera' });
+    if (p && p.state === 'granted') startCamera();
+  } catch {}
+})();

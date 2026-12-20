@@ -1,0 +1,222 @@
+// App state: price cache, session sightings, lookup queue (offline tolerant, rate limited).
+import { db } from './db.js';
+import { classify } from './classify.js';
+import { providers, RateLimitError, AuthError, NetworkError } from './providers/index.js';
+
+const DEFAULTS = {
+  minPrice: 25, unitCost: '', provider: 'mock', keepaKey: '', upcKey: '', proxyUrl: '', proxyToken: '',
+  detector: 'auto', hiRes: false, sound: true, vibrate: true, cacheDays: 14, session: 1, sessionStarted: Date.now()
+};
+
+// Minimum spacing between lookups per provider (ms). Keepa is token-based (handled via 429/refillIn).
+const SPACING = { mock: 0, keepa: 300, upcitemdb: 10500, proxy: 0 };
+
+export class Store extends EventTarget {
+  constructor() {
+    super();
+    this.settings = { ...DEFAULTS };
+    try { Object.assign(this.settings, JSON.parse(localStorage.getItem('binscan.settings') || '{}')); } catch {}
+    this.codes = new Map();      // code -> cache record
+    this.seen = new Map();       // code -> sighting (current session)
+    this.queue = [];             // codes waiting for lookup (FIFO)
+    this.busy = false;
+    this.pausedUntil = 0;
+    this.blocked = '';           // auth / config problem message
+    this.lastError = '';
+    this.alerted = new Set();
+  }
+
+  async load() {
+    try {
+      for (const r of await db.allCodes()) this.codes.set(r.code, r);
+      for (const s of await db.sessionSightings(this.settings.session)) {
+        this.seen.set(s.code, s);
+        if (s.alerted) this.alerted.add(s.code);
+      }
+    } catch (e) { console.warn('IndexedDB unavailable', e); }
+    // Re-queue whatever was pending when the app closed
+    for (const s of this.seen.values()) if (s.kind === 'product') this.ensureLookup(s.code, false);
+    window.addEventListener('online', () => { this.pausedUntil = 0; this.pump(); });
+    this.pump();
+    this.emit();
+  }
+
+  saveSettings(patch) {
+    const providerChanged = ['provider', 'keepaKey', 'upcKey', 'proxyUrl', 'proxyToken'].some(k => k in patch && patch[k] !== this.settings[k]);
+    Object.assign(this.settings, patch);
+    localStorage.setItem('binscan.settings', JSON.stringify(this.settings));
+    if (providerChanged) {
+      this.blocked = ''; this.pausedUntil = 0;
+      // Retry codes that failed because of configuration
+      for (const s of this.seen.values()) if (s.kind === 'product') this.ensureLookup(s.code, false);
+      this.pump();
+    }
+    this.emit();
+  }
+
+  emit(detail) { this.dispatchEvent(new CustomEvent('change', { detail })); }
+
+  // Called by the scanner for every decoded barcode. Returns {kind, code, label, rec}
+  onDetected(text, format) {
+    const c = classify(text, format);
+    if (c.kind === 'other') return c;
+    let s = this.seen.get(c.code);
+    const now = Date.now();
+    if (!s) {
+      s = { session: this.settings.session, code: c.code, kind: c.kind, label: c.label, firstSeen: now, dismissed: false, alerted: false };
+      this.seen.set(c.code, s);
+      db.putSighting(s).catch(() => {});
+      if (c.kind === 'product') this.ensureLookup(c.code, true);
+      this.emit({ newCode: c.code });
+    }
+    if (c.kind === 'product') this.maybeAlert(c.code);
+    return c;
+  }
+
+  ensureLookup(code, pump = true) {
+    const rec = this.codes.get(code);
+    const fresh = rec && (rec.status === 'done' || rec.status === 'notfound') &&
+      (Date.now() - (rec.lookedUpAt || 0) < this.settings.cacheDays * 86400000) &&
+      (rec.provider === this.settings.provider || (rec.provider !== 'mock' && this.settings.provider !== 'mock'));
+    if (fresh) return;
+    if (!this.queue.includes(code)) this.queue.push(code);
+    const r = rec || { code };
+    r.status = 'queued';
+    this.codes.set(code, r);
+    if (pump) this.pump();
+  }
+
+  status(code) { const r = this.codes.get(code); return r ? r.status : 'queued'; }
+  price(code) { const r = this.codes.get(code); return r && r.result ? r.result.price : null; }
+
+  // 'above' | 'below' | 'pending' | 'noprice' | 'amazon'
+  verdict(code, kind = 'product') {
+    if (kind === 'amazon') return 'amazon';
+    const r = this.codes.get(code);
+    if (!r || r.status === 'queued' || r.status === 'pending' || r.status === 'error') return 'pending';
+    if (r.status === 'notfound' || !r.result || r.result.price == null) return 'noprice';
+    return r.result.price >= Number(this.settings.minPrice || 0) ? 'above' : 'below';
+  }
+
+  maybeAlert(code) {
+    if (this.alerted.has(code)) return;
+    if (this.verdict(code) !== 'above') return;
+    const s = this.seen.get(code);
+    if (!s || s.dismissed) return;
+    this.alerted.add(code);
+    s.alerted = true;
+    db.putSighting(s).catch(() => {});
+    this.dispatchEvent(new CustomEvent('hit', { detail: { code, rec: this.codes.get(code) } }));
+  }
+
+  dismiss(code, value = true) {
+    const s = this.seen.get(code);
+    if (!s) return;
+    s.dismissed = value;
+    db.putSighting(s).catch(() => {});
+    this.emit();
+  }
+
+  async newSession() {
+    this.settings.session = (this.settings.session || 1) + 1;
+    this.settings.sessionStarted = Date.now();
+    localStorage.setItem('binscan.settings', JSON.stringify(this.settings));
+    this.seen.clear(); this.alerted.clear(); this.queue = [];
+    this.emit();
+  }
+
+  async clearCache() {
+    await db.clearCodes().catch(() => {});
+    this.codes.clear(); this.queue = [];
+    for (const s of this.seen.values()) if (s.kind === 'product') this.ensureLookup(s.code, false);
+    this.pump(); this.emit();
+  }
+
+  counters() {
+    let read = 0, consulted = 0, above = 0, noPrice = 0, amazon = 0, pending = 0;
+    for (const s of this.seen.values()) {
+      read++;
+      if (s.kind === 'amazon') { amazon++; noPrice++; continue; }
+      const v = this.verdict(s.code);
+      if (v === 'pending') pending++;
+      else consulted++;
+      if (v === 'above') above++;
+      if (v === 'noprice') noPrice++;
+    }
+    return { read, consulted, above, noPrice, amazon, pending };
+  }
+
+  providerOpts() {
+    const s = this.settings;
+    switch (s.provider) {
+      case 'keepa': return { key: s.keepaKey.trim() };
+      case 'upcitemdb': return { key: s.upcKey.trim() };
+      case 'proxy': return { baseUrl: s.proxyUrl.trim(), token: s.proxyToken.trim() };
+      default: return {};
+    }
+  }
+
+  async pump() {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      while (this.queue.length) {
+        if (this.blocked) break;
+        if (navigator.onLine === false) { this.lastError = 'Sin conexión: los códigos quedan en cola'; break; }
+        const wait = this.pausedUntil - Date.now();
+        if (wait > 0) { setTimeout(() => this.pump(), wait); break; }
+        const code = this.queue[0];
+        const rec = this.codes.get(code) || { code };
+        if (rec.status === 'done' || rec.status === 'notfound') { this.queue.shift(); continue; }
+        rec.status = 'pending'; this.codes.set(code, rec); this.emit({ code });
+        const provider = providers[this.settings.provider] || providers.mock;
+        try {
+          const result = await provider.lookup(code, this.providerOpts());
+          rec.status = result.status === 'found' ? 'done' : 'notfound';
+          rec.result = result;
+          rec.provider = this.settings.provider;
+          rec.lookedUpAt = Date.now();
+          rec.attempts = 0;
+          this.lastError = '';
+          this.queue.shift();
+          db.putCode(rec).catch(() => {});
+          this.emit({ code });
+          this.maybeAlert(code);
+          const gap = SPACING[this.settings.provider] || 0;
+          if (gap) this.pausedUntil = Date.now() + gap;
+        } catch (e) {
+          rec.status = 'queued';
+          if (e instanceof RateLimitError) {
+            this.pausedUntil = Date.now() + e.retryAfterMs;
+            this.lastError = `${e.message} (reintento en ${Math.ceil(e.retryAfterMs / 1000)} s)`;
+          } else if (e instanceof AuthError) {
+            this.blocked = e.message;
+          } else {
+            rec.attempts = (rec.attempts || 0) + 1;
+            this.pausedUntil = Date.now() + Math.min(60000, 3000 * 2 ** Math.min(rec.attempts, 4));
+            this.lastError = `Error de red, reintentando: ${e.message}`;
+            // move failing code to the end so others can proceed
+            this.queue.push(this.queue.shift());
+          }
+          this.emit({ code });
+        }
+      }
+    } finally {
+      this.busy = false;
+      this.emit();
+    }
+  }
+
+  findings({ all = false } = {}) {
+    const out = [];
+    for (const s of this.seen.values()) {
+      if (s.kind !== 'product') continue;
+      const rec = this.codes.get(s.code);
+      const v = this.verdict(s.code);
+      if (!all && (v !== 'above' || s.dismissed)) continue;
+      out.push({ sighting: s, rec, verdict: v });
+    }
+    out.sort((a, b) => ((b.rec && b.rec.result && b.rec.result.price) || -1) - ((a.rec && a.rec.result && a.rec.result.price) || -1));
+    return out;
+  }
+}
