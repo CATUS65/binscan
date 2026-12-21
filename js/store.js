@@ -30,17 +30,21 @@ export class Store extends EventTarget {
 
   // 'auto': use the BinScan server (eBay prices) if there is one, otherwise the demo.
   async resolveProvider() {
-    if (this.settings.provider !== 'auto') return;
+    // Also re-check when we fell back to the demo automatically last time (e.g. eBay keys not loaded yet).
+    if (this.settings.provider !== 'auto' && !(this.settings.provider === 'mock' && this.settings.autoFallback)) return;
+    this.settings.provider = 'auto';
     const base = (this.settings.proxyUrl || DEFAULT_SERVER || location.origin).replace(/\/+$/, '');
-    let ok = false;
+    let ok = false, noKeys = false;
     try {
-      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 70000); // a sleeping free server can take ~1 min to wake up
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 70000);
       const r = await fetch(base + '/api/health', { signal: ctl.signal }); clearTimeout(t);
       const j = r.ok ? await r.json() : null;
-      ok = !!(j && j.ok && j.provider && j.provider !== 'mock');
-      if (j && j.ok && !j.hasKey) this.blocked = 'El servidor BinScan no tiene cargadas las claves de eBay';
+      ok = !!(j && j.ok && j.provider && j.provider !== 'mock' && j.hasKey);
+      noKeys = !!(j && j.ok && j.provider !== 'mock' && !j.hasKey);
     } catch {}
     this.settings.provider = ok ? 'proxy' : 'mock';
+    this.settings.autoFallback = !ok;          // demo only until the server is ready
+    this.demoReason = ok ? '' : noKeys ? 'faltan cargar las claves de eBay en el servidor' : 'no hay conexión con el servidor de precios';
     if (ok && !this.settings.proxyUrl && base !== location.origin) this.settings.proxyUrl = base;
     localStorage.setItem('binscan.settings', JSON.stringify(this.settings));
   }
@@ -63,6 +67,7 @@ export class Store extends EventTarget {
   saveSettings(patch) {
     const providerChanged = ['provider', 'keepaKey', 'upcKey', 'proxyUrl', 'proxyToken'].some(k => k in patch && patch[k] !== this.settings[k]);
     Object.assign(this.settings, patch);
+    if ('provider' in patch && patch.provider !== 'auto') this.settings.autoFallback = false; // a provider picked by hand stays as chosen
     localStorage.setItem('binscan.settings', JSON.stringify(this.settings));
     if (providerChanged) {
       this.blocked = ''; this.pausedUntil = 0;

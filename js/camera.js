@@ -5,12 +5,24 @@ export class Camera {
   async start({ hiRes = false } = {}) {
     this.stop();
     const size = hiRes ? { width: { ideal: 3840 }, height: { ideal: 2160 } } : { width: { ideal: 1920 }, height: { ideal: 1080 } };
-    const base = { facingMode: { ideal: 'environment' }, frameRate: { ideal: 30 }, ...size };
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ video: { ...base, advanced: [{ focusMode: 'continuous' }] }, audio: false });
-    } catch (e) {
-      if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw e;
-      this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    // Try progressively simpler requests, but ALWAYS keep the resolution: without it iOS Safari falls back to 640x480,
+    // which only reads barcodes from ~10 cm.
+    const attempts = [
+      { facingMode: { ideal: 'environment' }, frameRate: { ideal: 30 }, ...size, advanced: [{ focusMode: 'continuous' }] },
+      { facingMode: { ideal: 'environment' }, ...size },
+      { facingMode: 'environment', width: size.width, height: size.height },
+      { facingMode: { ideal: 'environment' } }
+    ];
+    this.attempt = -1; this.errors = [];
+    for (let i = 0; i < attempts.length && !this.stream; i++) {
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({ video: attempts[i], audio: false });
+        this.attempt = i;
+      } catch (e) {
+        if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw e;
+        this.errors.push(`${i}: ${e && e.name} ${e && e.message}`);
+        if (i === attempts.length - 1) throw e;
+      }
     }
     this.track = this.stream.getVideoTracks()[0];
     this.video.srcObject = this.stream;
@@ -19,6 +31,11 @@ export class Camera {
     await this.video.play().catch(() => {});
     await new Promise(r => (this.video.videoWidth ? r() : this.video.addEventListener('loadedmetadata', r, { once: true })));
     this.caps = (this.track.getCapabilities && this.track.getCapabilities()) || {};
+    // Still low resolution? ask again on the live track.
+    if (Math.max(this.video.videoWidth, this.video.videoHeight) < 1280) {
+      await this.track.applyConstraints({ width: size.width, height: size.height }).catch(e => this.errors.push(`apply: ${e && e.name}`));
+      await new Promise(r => setTimeout(r, 400));
+    }
     if (this.caps.focusMode && this.caps.focusMode.includes('continuous')) {
       await this.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
     }
@@ -33,6 +50,16 @@ export class Camera {
       torch: !!this.caps.torch,
       zoom: this.caps.zoom ? { min: this.caps.zoom.min, max: this.caps.zoom.max, step: this.caps.zoom.step || 0.1, value: s.zoom || this.caps.zoom.min } : null,
       focus: this.caps.focusMode || []
+    };
+  }
+
+  diag() {
+    const t = this.track;
+    return {
+      label: t ? t.label : '', attempt: this.attempt, errors: this.errors || [],
+      video: [this.video.videoWidth, this.video.videoHeight],
+      settings: (t && t.getSettings && t.getSettings()) || {},
+      capabilities: this.caps || {}
     };
   }
 
