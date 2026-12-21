@@ -34,19 +34,19 @@ main{position:fixed;inset:0}
 .danger{color:var(--r)}
 .link{color:var(--g);text-decoration:underline;cursor:pointer}
 .small{font-size:13px}.muted{color:var(--mut)}
-#camCtl{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 64px);display:flex;align-items:center;gap:12px;padding:0 14px}
+#camCtl{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 64px);display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:0 14px}
 .round{background:var(--panel);border-radius:50%;width:54px;height:54px}
 .round.on{background:#fff;color:#000}
-#tableCtl{position:absolute;z-index:3;right:12px;bottom:calc(env(safe-area-inset-bottom) + 130px);display:flex;align-items:center;background:var(--panel);border:2px solid var(--g);border-radius:30px;overflow:hidden}
+#tableCtl{position:absolute;z-index:3;right:12px;bottom:calc(env(safe-area-inset-bottom) + 150px);display:flex;align-items:center;background:var(--panel);border:2px solid var(--g);border-radius:30px;overflow:hidden}
 #tableCtl button{width:54px;min-height:50px;font-size:28px;font-weight:700}
 #tableCtl span{font-size:18px;font-weight:800;padding:0 4px;min-width:5.2em;text-align:center}
 #tableCtl.bump{animation:bump .35s}@keyframes bump{50%{transform:scale(1.12)}}
 #sortBy{width:auto;flex:1 1 200px}
 #list li.hdr{display:block;background:none;border:0;padding:8px 2px 0;font-weight:800;color:var(--g);font-size:15px}
 .tb{display:inline-block;background:var(--g);color:#04140b;font-weight:800;border-radius:6px;padding:0 6px;margin-right:4px}
-#zoomBox{flex:1;display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:30px;padding:4px 14px}
-#zoomBox input{padding:0;border:0;background:none;accent-color:var(--g)}
-#fps{font-size:12px;color:var(--mut);background:var(--panel);border-radius:10px;padding:2px 8px;margin-left:auto}
+#zoomBox{flex:1;min-width:170px;display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:30px;padding:4px 14px}
+#zoomBox input{flex:1;min-width:0;padding:0;border:0;background:none;accent-color:var(--g)}
+#fps{order:-1;flex-basis:100%;text-align:right;font-size:11px;color:var(--mut);background:none;padding:0 4px;text-shadow:0 1px 2px #000}
 #findView{overflow-y:auto;padding:calc(env(safe-area-inset-top) + 112px) 12px calc(env(safe-area-inset-bottom) + 76px);background:var(--bg)}
 .counters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:10px}
 .counters div{background:#141b17;border-radius:12px;padding:8px 4px;text-align:center}
