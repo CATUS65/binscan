@@ -36,6 +36,9 @@ main{position:fixed;inset:0}
 .small{font-size:13px}.muted{color:var(--mut)}
 #camCtl{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 64px);display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:0 14px}
 .round{background:var(--panel);border-radius:50%;width:54px;height:54px}
+#btnPhoto{display:flex;align-items:center;justify-content:center;cursor:pointer;border:2px solid var(--g)}
+#btnPhoto svg{width:26px;height:26px;fill:var(--ink)}
+#btnLive{flex:1;min-height:50px}
 .round.on{background:#fff;color:#000}
 #tableCtl{position:absolute;z-index:3;right:12px;bottom:calc(env(safe-area-inset-bottom) + 150px);display:flex;align-items:center;background:var(--panel);border:2px solid var(--g);border-radius:30px;overflow:hidden}
 #tableCtl button{width:54px;min-height:50px;font-size:28px;font-weight:700}
