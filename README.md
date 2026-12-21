@@ -30,7 +30,13 @@ Para migrar a Capacitor + ML Kit: crear `web/js/detector/mlkit.js` con la misma 
 - Intercambiable: `web/js/providers/market.js` → `priceSources`. Para sumar Amazon, agregar un módulo con `lookup(code, opts)`
   que devuelva `{status, price, title, image, url, extra}` (ver `keepa.js`, ya incluido).
 
-## Servidor en Render (gratis)
+## Servidor recomendado: Cloudflare Workers (gratis, no se duerme)
+`worker/index.js` + `wrangler.jsonc`: sirve la app y `/api/lookup` + `/api/health` en una sola dirección `https://binscan.<tu-subdominio>.workers.dev`.
+Dashboard de Cloudflare → Workers & Pages → Create → Import a repository → `CATUS65/binscan` → Deploy.
+Después: Settings → Variables and Secrets → agregar `EBAY_CLIENT_ID` y `EBAY_CLIENT_SECRET` como *Secret*.
+Caché por código en el borde de Cloudflare (14 días). Local: `npx wrangler dev` (claves en `.dev.vars`).
+
+## Alternativa: Render (gratis, se duerme)
 Botón: https://render.com/deploy?repo=https://github.com/CATUS65/binscan (usa `render.yaml`; pide `EBAY_CLIENT_ID` y `EBAY_CLIENT_SECRET`).
 La dirección que da Render (`https://….onrender.com`) **es la app completa**: abrirla en el celular.
 El plan gratis se duerme tras 15 min sin uso; la primera consulta después tarda ~1 min.
