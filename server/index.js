@@ -51,7 +51,7 @@ function saveCache() {
 function cached(code) {
   const c = cache[CK(code)];
   if (!c) return null;
-  const ttl = c.result.status === 'found' ? CACHE_MS : NOTFOUND_MS;
+  const ttl = c.result.extra && c.result.extra.retryLater ? 3600000 : c.result.status === 'found' ? CACHE_MS : NOTFOUND_MS;
   return Date.now() - c.at < ttl ? c.result : null;
 }
 

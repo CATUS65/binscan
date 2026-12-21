@@ -7,7 +7,7 @@ export function startFakeApis(port) {
   const stats = { token: 0, search: 0, upc: 0 };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
-    const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    const send = (code, obj, extra = {}) => { res.writeHead(code, { 'content-type': 'application/json', ...extra }); res.end(JSON.stringify(obj)); };
     if (u.pathname === '/identity/v1/oauth2/token' && req.method === 'POST') {
       stats.token++;
       const auth = Buffer.from((req.headers.authorization || '').replace('Basic ', ''), 'base64').toString();
@@ -39,6 +39,13 @@ export function startFakeApis(port) {
       if (h % 2) return send(200, { code: 'OK', total: 0, offset: 0, items: [] });
       return send(200, { code: 'OK', total: 1, offset: 0, items: [{ ean: code, title: `Producto UPCitemdb ${code}`, brand: 'Marca', images: [], offers: [] }] });
     }
+    if (u.pathname.startsWith('/api/v2/product/')) { // Open Food/Beauty/Products Facts
+      stats.off = (stats.off || 0) + 1;
+      const code = u.pathname.split('/').pop().replace('.json', '');
+      if (code.endsWith('5')) return send(200, { code, status: 1, product: { product_name: `Producto OFF ${code}`, brands: 'MarcaOFF', image_front_small_url: '' } });
+      return send(404, { code, status: 0, status_verbose: 'product not found' });
+    }
+    if (u.pathname === '/limited/prod/trial/lookup') return send(429, { code: 'EXCEED_LIMIT' }, { 'Retry-After': '3600' });
     send(404, { error: 'not found' });
   });
   return new Promise(r => server.listen(port, () => r({ server, stats })));

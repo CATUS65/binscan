@@ -58,7 +58,7 @@ export default {
       if (hit) { const body = await hit.json(); return json({ ...body, cached: true }, 200, h); }
       try {
         const result = await providers[prov].lookup(c.code, opts(env));
-        const days = mode === 'names' ? 30 : result.status === 'found' ? Number(env.CACHE_DAYS || 14) : 3;
+        const days = result.extra && result.extra.retryLater ? 1 / 24 : mode === 'names' ? 30 : result.status === 'found' ? Number(env.CACHE_DAYS || 14) : 3;
         ctx.waitUntil(cache.put(cacheKey, new Response(JSON.stringify(result), { headers: { 'cache-control': `max-age=${days * 86400}` } })));
         return json(result, 200, h);
       } catch (e) {

@@ -133,3 +133,14 @@ test('market: without eBay keys -> real name/photo from UPCitemdb, no price', as
     if (r.status === 'found') assert.ok(r.title);
   } finally { server.close(); }
 });
+test('names: UPCitemdb out of quota -> Open Facts fallback; unknown -> retryLater', async () => {
+  const { server } = await startFakeApis(18904);
+  try {
+    const B = 'http://localhost:18904';
+    const o = { upcBase: B + '/limited', openfactsBases: [B] };
+    const a = await market.lookup('012993441015', o);
+    assert.equal(a.status, 'found'); assert.match(a.title, /MarcaOFF Producto OFF/); assert.equal(a.price, null); assert.equal(a.extra.namesOnly, true);
+    const b = await market.lookup('012993441012', o);
+    assert.equal(b.status, 'notfound'); assert.equal(b.extra.retryLater, true);
+  } finally { server.close(); }
+});

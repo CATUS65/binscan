@@ -2,7 +2,8 @@
 // + NAME/IMAGE from UPCitemdb (free plan, throttled; if it is limited, eBay's title/photo are used instead).
 import * as ebay from './ebay.js';
 import * as upcitemdb from './upcitemdb.js';
-import { RateLimitError } from './common.js';
+import * as openfacts from './openfacts.js';
+import { RateLimitError, NetworkError, notFound } from './common.js';
 
 export const id = 'market';
 export const priceSources = { ebay }; // add e.g. { amazon: require('./amazon.js') } later, same lookup() contract
@@ -24,9 +25,26 @@ async function info(code, o) {
 // Without eBay keys (e.g. while the eBay developer account is pending): real name/photo from UPCitemdb, no price.
 export const namesOnlyMode = o => (o.priceSource || 'ebay') === 'ebay' && !(o.clientId && o.clientSecret) && o.useUpcitemdb !== false;
 async function namesOnly(code, o) {
-  const m = await upcitemdb.lookup(code, { key: o.upcKey || '', base: o.upcBase, fetch: o.fetch });
-  if (m.status !== 'found') return { ...m, extra: { namesOnly: true } };
-  return { ...m, price: null, url: `https://www.ebay.com/sch/i.html?_nkw=${code}&LH_BIN=1&LH_ItemCondition=1000`, source: 'upcitemdb',
+  // 1) UPCitemdb (best coverage, ~100/day per IP)  2) Open Food/Beauty/Products Facts (no daily quota)
+  let m = null, limited = false;
+  if (Date.now() < upcState.pausedUntil) limited = true;
+  else {
+    try { m = await upcitemdb.lookup(code, { key: o.upcKey || '', base: o.upcBase, fetch: o.fetch }); }
+    catch (e) {
+      if (e instanceof RateLimitError) { upcState.pausedUntil = Date.now() + e.retryAfterMs; limited = true; }
+      else if (!(e instanceof NetworkError)) throw e;
+    }
+  }
+  if (!m || m.status !== 'found') {
+    try {
+      const f = await openfacts.lookup(code, { bases: o.openfactsBases, fetch: o.fetch });
+      if (f.status === 'found') m = f;
+    } catch (e) { if (!(e instanceof RateLimitError || e instanceof NetworkError)) throw e; }
+  }
+  const url = `https://www.ebay.com/sch/i.html?_nkw=${code}&LH_BIN=1&LH_ItemCondition=1000`;
+  // Not found anywhere while UPCitemdb was out of quota: answer now, but let it be asked again later
+  if (!m || m.status !== 'found') return { ...notFound('names'), url, extra: { namesOnly: true, retryLater: limited } };
+  return { ...m, price: null, url, source: m.source,
     extra: { namesOnly: true, low: m.extra && m.extra.low, high: m.extra && m.extra.high } };
 }
 
