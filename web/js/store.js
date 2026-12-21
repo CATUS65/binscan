@@ -18,6 +18,8 @@ export class Store extends EventTarget {
     this.settings = { ...DEFAULTS };
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('binscan.settings') || '{}')); } catch {}
     if (!this.settings.v2) { this.settings.v2 = true; this.settings.provider = 'auto'; } // v2: eBay replaces Keepa
+    // v4: a server picked automatically by older versions goes back to auto-detect (demo until the eBay keys are loaded)
+    if (!this.settings.v4) { this.settings.v4 = true; if (this.settings.provider === 'proxy' && (!this.settings.proxyUrl || this.settings.proxyUrl.replace(/\/+$/, '') === DEFAULT_SERVER)) this.settings.provider = 'auto'; }
     if (!this.settings.v3) { this.settings.v3 = true; this.settings.hiRes = true; } // v3: 4K by default (wide shots of a whole table)
     this.codes = new Map();      // code -> cache record
     this.seen = new Map();       // code -> sighting (current session)
@@ -233,6 +235,11 @@ export class Store extends EventTarget {
           if (e instanceof RateLimitError) {
             this.pausedUntil = Date.now() + e.retryAfterMs;
             this.lastError = `${e.message} (reintento en ${Math.ceil(e.retryAfterMs / 1000)} s)`;
+          } else if (e instanceof AuthError && this.settings.provider === 'proxy' && /claves/i.test(e.message)) {
+            // Server is up but its eBay keys are missing: keep scanning in demo mode, re-checked on next start
+            this.settings.provider = 'mock'; this.settings.autoFallback = true;
+            this.demoReason = 'faltan cargar las claves de eBay en el servidor';
+            localStorage.setItem('binscan.settings', JSON.stringify(this.settings));
           } else if (e instanceof AuthError) {
             this.blocked = e.message;
           } else {
