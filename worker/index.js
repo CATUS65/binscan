@@ -3,6 +3,7 @@
 // Optional vars: PROVIDER (market|mock), UPCITEMDB_KEY, APP_TOKEN, EBAY_MARKETPLACE, CACHE_DAYS, EBAY_API_BASE, UPCITEMDB_BASE (tests).
 import { providers, RateLimitError, AuthError } from '../web/js/providers/index.js';
 import { getToken } from '../web/js/providers/ebay.js';
+import { namesOnlyMode } from '../web/js/providers/market.js';
 import { classify } from '../web/js/classify.js';
 
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), {
@@ -41,7 +42,8 @@ export default {
       if (url.searchParams.get('check') && prov === 'market' && hasKey) {
         try { await getToken(o); keyCheck = 'ok'; } catch (e) { keyCheck = e.message; }
       }
-      return json({ ok: true, provider: prov, hasKey, keyCheck, runtime: 'cloudflare-workers' }, 200, h);
+      const namesOnly = prov === 'market' && namesOnlyMode(o);
+      return json({ ok: true, provider: prov, hasKey, namesOnly, keyCheck, runtime: 'cloudflare-workers' }, 200, h);
     }
 
     if (url.pathname === '/api/lookup') {
@@ -49,13 +51,14 @@ export default {
       const c = classify(url.searchParams.get('code') || '', url.searchParams.get('format') || '');
       if (c.kind !== 'product') return json({ error: 'Código no consultable (solo UPC/EAN/ISBN)', kind: c.kind }, 400, h);
       // Edge cache: one lookup per code per data center for CACHE_DAYS (found) / 3 days (not found)
-      const cacheKey = new Request(`https://binscan-cache.internal/${prov}/${c.code}`);
+      const mode = prov === 'market' && namesOnlyMode(opts(env)) ? 'names' : prov; // names-only answers never mix with priced ones
+      const cacheKey = new Request(`https://binscan-cache.internal/${mode}/${c.code}`);
       const cache = caches.default;
       const hit = await cache.match(cacheKey);
       if (hit) { const body = await hit.json(); return json({ ...body, cached: true }, 200, h); }
       try {
         const result = await providers[prov].lookup(c.code, opts(env));
-        const days = result.status === 'found' ? Number(env.CACHE_DAYS || 14) : 3;
+        const days = mode === 'names' ? 30 : result.status === 'found' ? Number(env.CACHE_DAYS || 14) : 3;
         ctx.waitUntil(cache.put(cacheKey, new Response(JSON.stringify(result), { headers: { 'cache-control': `max-age=${days * 86400}` } })));
         return json(result, 200, h);
       } catch (e) {

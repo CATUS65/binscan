@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { providers, RateLimitError, AuthError } from '../web/js/providers/index.js';
 import { classify } from '../web/js/classify.js';
 import { getToken as ebayToken } from '../web/js/providers/ebay.js';
+import { namesOnlyMode } from '../web/js/providers/market.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -33,6 +34,8 @@ const providerOpts = () => {
   };
   return PROVIDER === 'keepa' ? { key: env.KEEPA_KEY || '' } : PROVIDER === 'upcitemdb' ? { key: env.UPCITEMDB_KEY || '', base: env.UPCITEMDB_BASE } : {};
 };
+const namesOnly = () => PROVIDER === 'market' && namesOnlyMode(providerOpts());
+const CK = code => `${namesOnly() ? 'names' : PROVIDER}:${code}`; // names-only answers never mix with priced ones
 const hasKeys = () => { const o = providerOpts(); return PROVIDER === 'mock' || PROVIDER === 'upcitemdb' || !!(o.key || (o.clientId && o.clientSecret)); };
 
 /* ---------- cache ---------- */
@@ -46,7 +49,7 @@ function saveCache() {
   }, 2000);
 }
 function cached(code) {
-  const c = cache[`${PROVIDER}:${code}`];
+  const c = cache[CK(code)];
   if (!c) return null;
   const ttl = c.result.status === 'found' ? CACHE_MS : NOTFOUND_MS;
   return Date.now() - c.at < ttl ? c.result : null;
@@ -81,7 +84,7 @@ async function worker() {
     try {
       const result = await providers[PROVIDER].lookup(code, providerOpts());
       stats.lookups++;
-      cache[`${PROVIDER}:${code}`] = { at: Date.now(), result };
+      cache[CK(code)] = { at: Date.now(), result };
       saveCache();
       inflight.delete(code);
       job.resolve(result);
@@ -122,7 +125,7 @@ app.get('/api/health', async (req, res) => {
   if (req.query.check && (PROVIDER === 'market' || PROVIDER === 'ebay') && hasKeys()) {
     try { await ebayToken({ ...providerOpts(), fetch: globalThis.fetch.bind(globalThis) }); keyCheck = 'ok'; } catch (e) { keyCheck = e.message; }
   }
-  res.json({ ok: true, provider: PROVIDER, hasKey: hasKeys(), keyCheck,
+  res.json({ ok: true, provider: PROVIDER, hasKey: hasKeys(), namesOnly: namesOnly(), keyCheck,
     queue: queue.length, cached: Object.keys(cache).length, pausedForMs: Math.max(0, pausedUntil - Date.now()), lastError, stats });
 });
 

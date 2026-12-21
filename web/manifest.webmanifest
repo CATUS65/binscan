@@ -1,6 +1,6 @@
 {
-  "name": "BinScan",
-  "short_name": "BinScan",
+  "name": "SuperValeBins",
+  "short_name": "SuperValeBins",
   "description": "Escáner múltiple de códigos de barras con precio mínimo para liquidaciones.",
   "start_url": "./",
   "scope": "./",

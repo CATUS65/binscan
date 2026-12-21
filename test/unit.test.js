@@ -122,3 +122,14 @@ test('market: eBay price + UPCitemdb title when available', async () => {
     assert.ok(r.extra.ebay);
   } finally { server.close(); }
 });
+test('market: without eBay keys -> real name/photo from UPCitemdb, no price', async () => {
+  const { server } = await startFakeApis(18903);
+  try {
+    assert.equal(market.namesOnlyMode({}), true);
+    assert.equal(market.namesOnlyMode({ clientId: 'a', clientSecret: 'b' }), false);
+    const r = await market.lookup('012993441012', { upcBase: 'http://localhost:18903' });
+    assert.equal(r.price, null);
+    assert.equal(r.extra.namesOnly, true);
+    if (r.status === 'found') assert.ok(r.title);
+  } finally { server.close(); }
+});
