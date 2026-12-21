@@ -110,7 +110,8 @@ export class Store extends EventTarget {
     const fresh = rec && (rec.status === 'done' || rec.status === 'notfound') &&
       (Date.now() - (rec.lookedUpAt || 0) < this.settings.cacheDays * 86400000) &&
       (rec.provider === this.settings.provider || (rec.provider !== 'mock' && this.settings.provider !== 'mock')) &&
-      !(rec.result && rec.result.extra && rec.result.extra.namesOnly && !this.namesOnly);
+      !(rec.result && rec.result.extra && rec.result.extra.namesOnly && !this.namesOnly) &&
+      !(rec.result && rec.result.extra && rec.result.extra.retryLater && Date.now() - (rec.lookedUpAt || 0) > 3600000);
     if (fresh) return;
     if (!this.queue.includes(code)) this.queue.push(code);
     const r = rec || { code };
