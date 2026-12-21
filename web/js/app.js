@@ -9,7 +9,7 @@ const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -53,7 +53,7 @@ function dropPartialReads(found) {
 
 async function scanOnce(source, w, h, opts = {}) {
   const t0 = performance.now();
-  const found = dropPartialReads(await detector.detect(source, w, h, opts));
+  const found = dropPartialReads(opts.found || await detector.detect(source, w, h, opts));
   const now = performance.now();
   perf.ms = now - t0; perf.count = found.length; perf.totalDetections += found.length;
   perf.maxPerFrame = Math.max(perf.maxPerFrame, found.length);
@@ -117,6 +117,7 @@ function draw() {
   octx.clearRect(0, 0, w, h);
   const now = performance.now();
   const keep = still ? Infinity : 700;
+  const dense = tracks.size > 8;
   if (srcW) for (const [code, tr] of tracks) {
     if (now - tr.t > keep) { tracks.delete(code); continue; }
     const v = store.verdict(code, tr.kind);
@@ -134,7 +135,11 @@ function draw() {
     octx.fill(); octx.stroke();
     const p = store.price(code);
     const dl = v === 'above' || v === 'below' ? deal(code) : null;
-    const txt = tr.kind === 'amazon' ? `Etiqueta Amazon · buscá el código del producto` : v === 'pending' ? 'consultando…' : v === 'noprice' ? 'sin precio eBay' : `eBay ${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
+    // Many codes on screen (table photo): short labels, and none for pending / no-price ones
+    const txt = dense
+      ? (tr.kind === 'amazon' ? 'Amazon' : v === 'above' || v === 'below' ? money(p) : '')
+      : tr.kind === 'amazon' ? `Etiqueta Amazon · buscá el código del producto` : v === 'pending' ? 'consultando…' : v === 'noprice' ? 'sin precio eBay' : `eBay ${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
+    if (!txt) { octx.globalAlpha = 1; continue; }
     octx.font = `700 ${v === 'above' ? 18 : 14}px system-ui,sans-serif`;
     const tw = octx.measureText(txt).width + 12;
     const lx = Math.min(Math.max(2, x0), overlay.clientWidth - tw - 2), ly = Math.max(26, y0);
@@ -233,6 +238,8 @@ store.addEventListener('hit', e => {
 async function startCamera() {
   $('camMsg').hidden = true;
   still = null; fit = 'cover'; $('video').style.display = '';
+  if ($('stillImg')) $('stillImg').hidden = true;
+  $('btnLive').hidden = true; $('btnPhoto').hidden = false; tracks.clear();
   try {
     if (actx && actx.state === 'suspended') actx.resume();
     else if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch {} }
@@ -278,24 +285,53 @@ $('scanView').addEventListener('click', e => {
   ring.classList.add('show'); setTimeout(() => ring.classList.remove('show'), 900);
 });
 
-/* ---------- photo test (no camera) ---------- */
-$('fileTest').addEventListener('change', async e => {
-  const file = e.target.files[0];
+/* ---------- table photo: full-resolution still, decoded in overlapping tiles ---------- */
+// A phone photo (12-48 MP, no motion blur, better processing) holds far more detail than a video frame,
+// so one photo can cover a much larger part of a table. Tiles keep every canvas small (iOS memory limits).
+async function detectTiled(bmp, onProgress) {
+  const W = bmp.width, H = bmp.height, T = 2048, OV = 640, step = T - OV;
+  const tiles = [];
+  for (let y = 0; ; y += step) { for (let x = 0; ; x += step) { tiles.push([x, y, Math.min(T, W - x), Math.min(T, H - y)]); if (x + T >= W) break; } if (y + T >= H) break; }
+  const out = new Map();
+  const add = r => { const k = r.text; const prev = out.get(k); if (!prev) out.set(k, r); };
+  // one downscaled pass for big codes, then the tiles at full resolution for the small/far ones
+  (await detector.detect(bmp, W, H, { maxSide: 2048 })).forEach(add);
+  for (let i = 0; i < tiles.length; i++) {
+    const [x, y, w, h] = tiles[i];
+    onProgress && onProgress(i + 1, tiles.length);
+    if (w < 64 || h < 64) continue;
+    const tile = await createImageBitmap(bmp, x, y, w, h);
+    const res = await detector.detect(tile, w, h, { maxSide: T });
+    tile.close && tile.close();
+    for (const r of res) add({ ...r, points: r.points.map(p => ({ x: p.x + x, y: p.y + y })) });
+  }
+  return [...out.values()];
+}
+async function analyzePhoto(file) {
   if (!file) return;
-  const bmp = await createImageBitmap(file);
+  scanning = false; cam.stop();
   await ensureDetector();
   $('camMsg').hidden = true;
-  // show the photo on the video layer
-  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
-  c.getContext('2d').drawImage(bmp, 0, 0);
   const v = $('video'); v.srcObject = null; v.style.display = 'none';
   let img = $('stillImg');
   if (!img) { img = document.createElement('img'); img.id = 'stillImg'; img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000'; $('scanView').insertBefore(img, overlay); }
-  img.src = c.toDataURL('image/jpeg', 0.9);
+  img.hidden = false;
+  if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+  img.dataset.url = URL.createObjectURL(file); img.src = img.dataset.url;
+  const bmp = await createImageBitmap(file);
+  if (still && still.close) still.close();
   still = bmp; fit = 'contain'; srcW = bmp.width; srcH = bmp.height; tracks.clear();
-  const found = await scanOnce(c, bmp.width, bmp.height, { maxSide: 4096, single: true });
-  showBanner(`Foto: ${found.length} código(s) detectados.`, 'warn', 4000);
-});
+  $('btnLive').hidden = false; $('btnPhoto').hidden = false;
+  showBanner(`Analizando foto ${bmp.width}×${bmp.height}…`, 'warn');
+  const t0 = performance.now();
+  const res = await detectTiled(bmp, (i, n) => showBanner(`Analizando foto ${bmp.width}×${bmp.height}… ${Math.round(i / n * 100)}%`, 'warn'));
+  const found = await scanOnce(bmp, bmp.width, bmp.height, { single: true, found: res });
+  perf.lastPhoto = { w: bmp.width, h: bmp.height, codes: found.length, ms: Math.round(performance.now() - t0) };
+  showBanner(found.length ? `Foto: ${found.length} código(s) encontrados. Tocá + para pasar a la mesa siguiente.` : 'Foto: no encontré códigos. Acercate un poco más o sacá la foto más de frente.', 'warn', 6000);
+}
+$('fileTest').addEventListener('change', e => analyzePhoto(e.target.files[0]));
+$('photoIn').addEventListener('change', e => { analyzePhoto(e.target.files[0]); e.target.value = ''; });
+$('btnLive').addEventListener('click', () => startCamera());
 
 /* ---------- tabs ---------- */
 document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => {
@@ -488,8 +524,8 @@ function diagnostics() {
     app: VERSION, when: new Date().toString(), ua: navigator.userAgent,
     screen: [screen.width, screen.height, devicePixelRatio], standalone: matchMedia('(display-mode: standalone)').matches,
     detector: detector ? detector.name : null, nativeBarcodeDetector: 'BarcodeDetector' in window,
-    camera: scanning ? cam.diag() : null,
-    perf: { fps: +perf.fps.toFixed(2), lastMs: Math.round(perf.ms), lastCount: perf.count, maxPerFrame: perf.maxPerFrame, totalDetections: perf.totalDetections },
+    camera: (() => { try { return cam.diag(); } catch { return null; } })(),
+    perf: { fps: +perf.fps.toFixed(2), lastMs: Math.round(perf.ms), lastCount: perf.count, maxPerFrame: perf.maxPerFrame, totalDetections: perf.totalDetections, lastPhoto: perf.lastPhoto || null },
     recentReads: perf.recent.slice(-25),
     provider: store.settings.provider, server: store.settings.proxyUrl || null, blocked: store.blocked || null, lastError: store.lastError || null,
     counters: store.counters(), online: navigator.onLine
