@@ -21,7 +21,17 @@ async function info(code, o) {
   }
 }
 
+// Without eBay keys (e.g. while the eBay developer account is pending): real name/photo from UPCitemdb, no price.
+export const namesOnlyMode = o => (o.priceSource || 'ebay') === 'ebay' && !(o.clientId && o.clientSecret) && o.useUpcitemdb !== false;
+async function namesOnly(code, o) {
+  const m = await upcitemdb.lookup(code, { key: o.upcKey || '', base: o.upcBase, fetch: o.fetch });
+  if (m.status !== 'found') return { ...m, extra: { namesOnly: true } };
+  return { ...m, price: null, url: `https://www.ebay.com/sch/i.html?_nkw=${code}&LH_BIN=1&LH_ItemCondition=1000`, source: 'upcitemdb',
+    extra: { namesOnly: true, low: m.extra && m.extra.low, high: m.extra && m.extra.high } };
+}
+
 export async function lookup(code, o = {}) {
+  if (namesOnlyMode(o)) return namesOnly(code, o);
   const src = priceSources[o.priceSource || 'ebay'];
   const [price, meta] = await Promise.all([src.lookup(code, o), o.useUpcitemdb === false ? null : info(code, o)]);
   const m = meta && meta.status === 'found' ? meta : null;

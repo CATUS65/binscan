@@ -7,7 +7,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>BinScan</title>
+<meta name="apple-mobile-web-app-title" content="SuperValeBins">
+<title>SuperValeBins</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -27,7 +28,7 @@
     <video id="video" playsinline muted autoplay></video>
     <canvas id="overlay"></canvas>
     <div id="focusRing"></div>
-    <div id="camMsg"><p>BinScan detecta todos los códigos de barras visibles y marca en verde los que superan tu precio mínimo.</p><button id="btnStart" class="primary">Iniciar cámara</button><p class="small">También podés <label class="link">probar con una foto<input id="fileTest" type="file" accept="image/*" hidden></label>.</p></div>
+    <div id="camMsg"><p><b>SuperValeBins</b> detecta todos los códigos de barras visibles y marca en verde los que superan tu precio mínimo.</p><button id="btnStart" class="primary">Iniciar cámara</button><p class="small">También podés <label class="link">probar con una foto<input id="fileTest" type="file" accept="image/*" hidden></label>.</p></div>
     <div id="finder" hidden><img id="finderSnap" alt="Foto del lugar"><span id="finderTxt"></span><button id="finderStop" class="ghost">Terminar</button></div>
     <div id="tableCtl"><button id="tblMinus" aria-label="Mesa anterior">−</button><span id="tblLbl">Mesa 1</span><button id="tblPlus" aria-label="Siguiente mesa">+</button></div>
     <div id="camCtl">
@@ -68,12 +69,12 @@
     <h2>Ajustes</h2>
     <label>Fuente de precios
       <select id="provider">
-        <option value="auto">Automático (servidor BinScan si existe)</option>
-        <option value="proxy">Precio de mercado eBay (servidor BinScan)</option>
+        <option value="auto">Automático (servidor de precios si existe)</option>
+        <option value="proxy">Precio de mercado eBay (servidor de precios)</option>
         <option value="mock">Demo (precios falsos)</option>
       </select>
     </label>
-    <div data-p="proxy auto"><label>URL del servidor BinScan<input id="proxyUrl" type="url" placeholder="vacío = este mismo sitio"></label><label>Token de la app (solo si configuraste APP_TOKEN)<input id="proxyToken" type="password" autocomplete="off"></label></div>
+    <div data-p="proxy auto"><label>URL del servidor de precios<input id="proxyUrl" type="url" placeholder="vacío = este mismo sitio"></label><label>Token de la app (solo si configuraste APP_TOKEN)<input id="proxyToken" type="password" autocomplete="off"></label></div>
     <p class="small muted">Las claves de eBay se guardan en el servidor, nunca en el celular. El precio eBay es la mediana de los anuncios nuevos con "Cómpralo ya" (precio fijo) en ebay.com.</p>
     <label>Comisión de eBay al vender (%)<input id="feePct" type="number" inputmode="decimal" min="0" max="50" step="0.1"></label>
     <label>Cargo fijo de eBay por venta (USD)<input id="feeFixed" type="number" inputmode="decimal" min="0" step="0.05"></label>

@@ -9,7 +9,7 @@ const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -103,6 +103,7 @@ async function loop() {
 }
 
 /* ---------- overlay ---------- */
+const title = code => { const r = store.codes.get(code); const t = r && r.result && r.result.title; return t ? (t.length > 34 ? t.slice(0, 33) + '…' : t) : ''; };
 const COLORS = { above: '#19e07a', below: '#ff4d4d', pending: '#b9c2bd', noprice: '#6b7570', amazon: '#ffb020' };
 function mapPt(p) {
   const cw = overlay.clientWidth, ch = overlay.clientHeight;
@@ -138,7 +139,7 @@ function draw() {
     // Many codes on screen (table photo): short labels, and none for pending / no-price ones
     const txt = dense
       ? (tr.kind === 'amazon' ? 'Amazon' : v === 'above' || v === 'below' ? money(p) : '')
-      : tr.kind === 'amazon' ? `Etiqueta Amazon · buscá el código del producto` : v === 'pending' ? 'consultando…' : v === 'noprice' ? 'sin precio eBay' : `eBay ${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
+      : tr.kind === 'amazon' ? `Etiqueta Amazon · buscá el código del producto` : v === 'pending' ? 'consultando…' : v === 'noprice' ? (title(code) || 'sin precio eBay') : `eBay ${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
     if (!txt) { octx.globalAlpha = 1; continue; }
     octx.font = `700 ${v === 'above' ? 18 : 14}px system-ui,sans-serif`;
     const tw = octx.measureText(txt).width + 12;
@@ -252,7 +253,7 @@ async function startCamera() {
       $('zoomVal').textContent = Number(z.value).toFixed(1) + '×';
       $('zoomBox').hidden = false;
     }
-    $('about').textContent = `BinScan ${VERSION} · cámara ${info.width}×${info.height} · detector ${detector.name}`;
+    $('about').textContent = `SuperValeBins ${VERSION} · cámara ${info.width}×${info.height} · detector ${detector.name}`;
     wakeLock();
     if (!scanning) { scanning = true; loop(); }
   } catch (e) {
@@ -465,10 +466,11 @@ function renderStatus() {
     $('stAbove').textContent = `${c.above} sobre mín.`;
     $('stQueue').textContent = `${c.pending} en cola`;
     $('stNoPrice').textContent = `${c.noPrice} sin precio`;
-    $('stProv').textContent = PROV_NAMES[store.settings.provider] + (navigator.onLine === false ? ' · offline' : '');
+    $('stProv').textContent = (store.namesOnly ? 'Nombres' : PROV_NAMES[store.settings.provider]) + (navigator.onLine === false ? ' · offline' : '');
     $('cRead').textContent = c.read; $('cDone').textContent = c.consulted; $('cAbove').textContent = c.above; $('cNo').textContent = c.noPrice;
     $('badge').textContent = c.above;
     if (store.blocked) showBanner(`${store.blocked} — tocá ⚙︎ Ajustes para corregirlo.`);
+    else if (store.namesOnly && !sessionStorage.getItem('namesWarned')) { sessionStorage.setItem('namesWarned', 1); showBanner('Nombres y fotos reales. Los precios de eBay aparecen cuando esté aprobada tu cuenta de eBay.', 'warn', 7000); }
     else if (store.settings.provider === 'mock' && !sessionStorage.getItem('mockWarned')) { sessionStorage.setItem('mockWarned', 1); showBanner(`Modo Demo (precios de prueba)${store.demoReason ? ': ' + store.demoReason : ''}. Igual podés escanear.`, 'warn', 7000); }
     else if (store.lastError && c.pending) showBanner(store.lastError, 'warn');
     else if (!bannerTimer) showBanner('');
@@ -541,7 +543,7 @@ $('btnDiagCopy').addEventListener('click', async () => {
 bindTop();
 requestAnimationFrame(draw);
 store.load().then(renderStatus);
-$('about').textContent = `BinScan ${VERSION}`;
+$('about').textContent = `SuperValeBins ${VERSION}`;
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 // If camera permission was already granted, start right away.
 (async () => {

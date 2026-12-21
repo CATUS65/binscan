@@ -33,23 +33,27 @@ export class Store extends EventTarget {
 
   // 'auto': use the BinScan server (eBay prices) if there is one, otherwise the demo.
   async resolveProvider() {
-    // Also re-check when we fell back to the demo automatically last time (e.g. eBay keys not loaded yet).
-    if (this.settings.provider !== 'auto' && !(this.settings.provider === 'mock' && this.settings.autoFallback)) return;
+    // Also re-check when the last choice was automatic and temporary (demo, or names-only while eBay keys are missing).
+    if (this.settings.provider !== 'auto' && !this.settings.autoFallback) return;
     this.settings.provider = 'auto';
     const base = (this.settings.proxyUrl || DEFAULT_SERVER || location.origin).replace(/\/+$/, '');
-    let ok = false, noKeys = false;
+    let ok = false, noKeys = false, names = false;
     try {
       const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 70000);
       const r = await fetch(base + '/api/health', { signal: ctl.signal }); clearTimeout(t);
       const j = r.ok ? await r.json() : null;
       ok = !!(j && j.ok && j.provider && j.provider !== 'mock' && j.hasKey);
       noKeys = !!(j && j.ok && j.provider !== 'mock' && !j.hasKey);
+      names = noKeys && !!j.namesOnly;
     } catch {}
-    this.settings.provider = ok ? 'proxy' : 'mock';
-    this.settings.autoFallback = !ok;          // demo only until the server is ready
-    this.demoReason = ok ? '' : noKeys ? 'faltan cargar las claves de eBay en el servidor' : 'no hay conexión con el servidor de precios';
-    if (ok && !this.settings.proxyUrl && base !== location.origin) this.settings.proxyUrl = base;
+    this.namesOnly = names;
+    this.settings.provider = ok || names ? 'proxy' : 'mock';
+    this.settings.autoFallback = !ok;          // temporary until the server has its eBay keys
+    this.demoReason = ok || names ? '' : noKeys ? 'faltan cargar las claves de eBay en el servidor' : 'no hay conexión con el servidor de precios';
+    if ((ok || names) && !this.settings.proxyUrl && base !== location.origin) this.settings.proxyUrl = base;
     localStorage.setItem('binscan.settings', JSON.stringify(this.settings));
+    // name-only answers are re-asked once prices are available
+    if (ok) for (const [c, rec] of this.codes) if (rec.result && rec.result.extra && rec.result.extra.namesOnly) { rec.status = 'queued'; if (this.seen.has(c)) this.ensureLookup(c, false); }
   }
 
   async load() {
@@ -105,7 +109,8 @@ export class Store extends EventTarget {
     const rec = this.codes.get(code);
     const fresh = rec && (rec.status === 'done' || rec.status === 'notfound') &&
       (Date.now() - (rec.lookedUpAt || 0) < this.settings.cacheDays * 86400000) &&
-      (rec.provider === this.settings.provider || (rec.provider !== 'mock' && this.settings.provider !== 'mock'));
+      (rec.provider === this.settings.provider || (rec.provider !== 'mock' && this.settings.provider !== 'mock')) &&
+      !(rec.result && rec.result.extra && rec.result.extra.namesOnly && !this.namesOnly);
     if (fresh) return;
     if (!this.queue.includes(code)) this.queue.push(code);
     const r = rec || { code };
