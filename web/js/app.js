@@ -9,13 +9,13 @@ const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
 const candidates = new Map(), confirmed = new Set();
 setInterval(() => { const t = performance.now(); for (const [k, c] of candidates) if (t - c.t > 5000) candidates.delete(k); }, 5000);
-const perf = { frames: 0, last: performance.now(), fps: 0, ms: 0, count: 0, totalDetections: 0, maxPerFrame: 0 };
+const perf = { recent: [], frames: 0, last: performance.now(), fps: 0, ms: 0, count: 0, totalDetections: 0, maxPerFrame: 0 };
 window.__binscan = { store, perf, tracks, get finder() { return finder.code; }, get detector() { return detector && detector.name; } };
 
 const money = v => v == null || !isFinite(v) ? '—' : '$' + Number(v).toFixed(2);
@@ -60,6 +60,8 @@ async function scanOnce(source, w, h, opts = {}) {
   perf.frames++;
   if (now - perf.last > 1000) { perf.fps = perf.frames * 1000 / (now - perf.last); perf.frames = 0; perf.last = now; }
   for (const f of found) {
+    perf.recent.push({ t: Math.round(now), text: f.text, format: f.format });
+    if (perf.recent.length > 40) perf.recent.shift();
     // Consensus filter: in live video a code must be read in >= 2 frames (3 for EAN-8/UPC-E, which misread
     // more easily) before it counts, so a one-off misread never wastes an API query. Photos: 1 read.
     const need = opts.single ? 1 : (/EAN8|UPCE/i.test(f.format) ? 3 : 2);
@@ -72,6 +74,10 @@ async function scanOnce(source, w, h, opts = {}) {
     confirmed.add(k);
     const c = store.onDetected(f.text, f.format);
     if (c.kind === 'other') continue;
+    if (c.kind === 'amazon' && !sessionStorage.getItem('amzHint')) {
+      sessionStorage.setItem('amzHint', 1);
+      showBanner('Leí una etiqueta de Amazon (X00…/LPN). Esa no tiene precio: girá el producto y apuntá a SU código de barras (atrás o abajo de la caja, a veces debajo de la etiqueta).', 'warn', 9000);
+    }
     tracks.set(c.code, { pts: f.points, t: now, kind: c.kind, label: c.label });
     // Remember where it was: frame snapshot for new product codes (and for hits still missing a photo).
     if (c.kind === 'product') {
@@ -128,7 +134,7 @@ function draw() {
     octx.fill(); octx.stroke();
     const p = store.price(code);
     const dl = v === 'above' || v === 'below' ? deal(code) : null;
-    const txt = tr.kind === 'amazon' ? `${tr.label} · sin precio` : v === 'pending' ? 'consultando…' : v === 'noprice' ? 'sin precio eBay' : `eBay ${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
+    const txt = tr.kind === 'amazon' ? `Etiqueta Amazon · buscá el código del producto` : v === 'pending' ? 'consultando…' : v === 'noprice' ? 'sin precio eBay' : `eBay ${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
     octx.font = `700 ${v === 'above' ? 18 : 14}px system-ui,sans-serif`;
     const tw = octx.measureText(txt).width + 12;
     const lx = Math.min(Math.max(2, x0), overlay.clientWidth - tw - 2), ly = Math.max(26, y0);
@@ -138,7 +144,7 @@ function draw() {
     octx.fillText(txt, lx + 6, ly - 6);
     octx.globalAlpha = 1;
   }
-  $('fps').textContent = scanning ? `${perf.fps.toFixed(1)} fps · ${perf.count} cód. · ${Math.round(perf.ms)} ms · ${detector ? detector.name : ''}` : '';
+  $('fps').textContent = scanning ? `${srcW}×${srcH} · ${perf.fps.toFixed(1)} fps · ${perf.count} cód. · ${Math.round(perf.ms)} ms · ${detector ? detector.name : ''}` : '';
   requestAnimationFrame(draw);
 }
 
@@ -427,7 +433,7 @@ function renderStatus() {
     $('cRead').textContent = c.read; $('cDone').textContent = c.consulted; $('cAbove').textContent = c.above; $('cNo').textContent = c.noPrice;
     $('badge').textContent = c.above;
     if (store.blocked) showBanner(`${store.blocked} — tocá ⚙︎ Ajustes para corregirlo.`);
-    else if (store.settings.provider === 'mock' && !sessionStorage.getItem('mockWarned')) { sessionStorage.setItem('mockWarned', 1); showBanner('Modo demo: los precios son falsos. Pegá tu API key en ⚙︎ Ajustes.', 'warn', 6000); }
+    else if (store.settings.provider === 'mock' && !sessionStorage.getItem('mockWarned')) { sessionStorage.setItem('mockWarned', 1); showBanner(`Modo Demo (precios de prueba)${store.demoReason ? ': ' + store.demoReason : ''}. Igual podés escanear.`, 'warn', 7000); }
     else if (store.lastError && c.pending) showBanner(store.lastError, 'warn');
     else if (!bannerTimer) showBanner('');
     if ($('findView').classList.contains('active')) renderFindings();
@@ -446,6 +452,7 @@ function syncProviderBlocks() {
 }
 $('btnSettings').addEventListener('click', () => {
   for (const id of SET_IDS) { const el = $(id); if (el.type === 'checkbox') el.checked = !!store.settings[id]; else el.value = store.settings[id] ?? ''; }
+  if (store.settings.autoFallback) $('provider').value = 'auto';
   syncProviderBlocks(); $('testOut').textContent = '';
   dlg.showModal();
 });
@@ -474,6 +481,25 @@ $('btnTestKey').addEventListener('click', async () => {
 });
 $('btnNewSession').addEventListener('click', async () => { await store.newSession(); renderTable(); tracks.clear(); renderFindings(); $('testOut').textContent = 'Nueva sesión iniciada.'; });
 $('btnClearCache').addEventListener('click', async () => { await store.clearCache(); $('testOut').textContent = 'Caché borrada.'; });
+
+/* ---------- diagnostics ---------- */
+function diagnostics() {
+  return JSON.stringify({
+    app: VERSION, when: new Date().toString(), ua: navigator.userAgent,
+    screen: [screen.width, screen.height, devicePixelRatio], standalone: matchMedia('(display-mode: standalone)').matches,
+    detector: detector ? detector.name : null, nativeBarcodeDetector: 'BarcodeDetector' in window,
+    camera: scanning ? cam.diag() : null,
+    perf: { fps: +perf.fps.toFixed(2), lastMs: Math.round(perf.ms), lastCount: perf.count, maxPerFrame: perf.maxPerFrame, totalDetections: perf.totalDetections },
+    recentReads: perf.recent.slice(-25),
+    provider: store.settings.provider, server: store.settings.proxyUrl || null, blocked: store.blocked || null, lastError: store.lastError || null,
+    counters: store.counters(), online: navigator.onLine
+  }, null, 1);
+}
+$('btnDiag').addEventListener('click', () => { $('diagOut').value = diagnostics(); $('diagBox').hidden = false; });
+$('btnDiagCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('diagOut').value); $('btnDiagCopy').textContent = 'Copiado ✓'; }
+  catch { $('diagOut').select(); document.execCommand('copy'); $('btnDiagCopy').textContent = 'Copiado ✓'; }
+});
 
 /* ---------- boot ---------- */
 bindTop();

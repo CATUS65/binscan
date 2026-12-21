@@ -87,6 +87,8 @@
     <label>Re-consultar precios guardados después de (días)<input id="cacheDays" type="number" min="1" max="365"></label>
     <hr>
     <div class="row"><button type="button" id="btnNewSession" class="ghost">Nueva sesión</button><button type="button" id="btnClearCache" class="ghost danger">Borrar caché de precios</button></div>
+    <button type="button" id="btnDiag" class="ghost">Diagnóstico</button>
+    <div id="diagBox" hidden><textarea id="diagOut" rows="8" readonly></textarea><button type="button" id="btnDiagCopy" class="ghost">Copiar diagnóstico</button></div>
     <p class="small muted" id="about"></p>
     <div class="row end"><button value="close" class="primary">Listo</button></div>
   </form>

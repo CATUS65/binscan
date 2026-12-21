@@ -158,7 +158,7 @@ try {
     const browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2 });
     page.on('pageerror', e => { console.log('pageerror', e.message); failures++; });
-    await page.addInitScript(() => { if (!localStorage.getItem('binscan.settings')) localStorage.setItem('binscan.settings', JSON.stringify({ minPrice: 20, unitCost: '6' })); });
+    await page.addInitScript(base => { if (!localStorage.getItem('binscan.settings')) localStorage.setItem('binscan.settings', JSON.stringify({ minPrice: 20, unitCost: '6', proxyUrl: base })); }, BASE);
     await page.goto(BASE + '/');
     await page.waitForFunction(() => window.__binscan.store.settings.provider !== 'auto', null, { timeout: 10000 });
     const prov = await page.evaluate(() => window.__binscan.store.settings.provider);
