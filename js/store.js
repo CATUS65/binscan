@@ -6,7 +6,7 @@ import { providers, RateLimitError, AuthError, NetworkError, effectivePrice } fr
 
 const DEFAULTS = {
   minPrice: 25, unitCost: '', provider: 'auto', feePct: 13.6, feeFixed: 0.4, minProfit: 5, keepaKey: '', upcKey: '', proxyUrl: '', proxyToken: '',
-  priceMode: 'avg90', table: 1, sortBy: 'price', detector: 'auto', hiRes: false, sound: true, vibrate: true, cacheDays: 14, session: 1, sessionStarted: Date.now()
+  priceMode: 'avg90', table: 1, sortBy: 'price', detector: 'auto', hiRes: true, sound: true, vibrate: true, cacheDays: 14, session: 1, sessionStarted: Date.now()
 };
 
 // Minimum spacing between lookups per provider (ms). Keepa is token-based (handled via 429/refillIn).
@@ -18,6 +18,7 @@ export class Store extends EventTarget {
     this.settings = { ...DEFAULTS };
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('binscan.settings') || '{}')); } catch {}
     if (!this.settings.v2) { this.settings.v2 = true; this.settings.provider = 'auto'; } // v2: eBay replaces Keepa
+    if (!this.settings.v3) { this.settings.v3 = true; this.settings.hiRes = true; } // v3: 4K by default (wide shots of a whole table)
     this.codes = new Map();      // code -> cache record
     this.seen = new Map();       // code -> sighting (current session)
     this.queue = [];             // codes waiting for lookup (FIFO)
