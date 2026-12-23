@@ -9,7 +9,7 @@ const FEMALE = /paulina|monica|mónica|marisol|isabela|angelica|angélica|soleda
 const MALE = /jorge|diego|juan|carlos|enrique|pablo|alvaro|álvaro|jose|josé|raul|raúl|gonzalo|tomas|tomás|male|hombre/i;
 const LANG_ORDER = ['es-AR', 'es-419', 'es-US', 'es-MX', 'es-ES'];
 
-export function createAssistant({ store, deal, startFinder, setTable, showBanner, titleOf }) {
+export function createAssistant({ store, deal, startFinder, setTable, showBanner, titleOf, startCamera }) {
   const st = () => store.settings.asst || {};
   const save = patch => store.saveSettings({ asst: { ...st(), ...patch } });
   const g = (f, m) => (st().gender === 'm' ? m : f);
@@ -64,6 +64,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
     renderLog();
     const b = $('asstBubble');
     $('asstBubbleTxt').textContent = text;
+    b.classList.toggle('long', text.length > 160); b.scrollTop = 0;
     b.hidden = false; clearTimeout(bubbleTimer); bubbleTimer = setTimeout(() => { b.hidden = true; }, ms);
     if (voice) speak(text);
   }
@@ -234,7 +235,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
     const gnd = $('asstGender').dataset.v || 'f';
     const n = $('asstName').value.trim() || 'tu asistente';
     $('asstSetupAvatar').textContent = (n[0] || '?').toUpperCase(); $('asstSetupAvatar').dataset.g = gnd;
-    $('asstSetupHi').textContent = `¡Hola, ${$('asstUser').value.trim() || 'Valentina'}! Soy tu asistente para cazar tesoros: le sacás una foto a la mesa entera (o la recorrés con la cámara), yo encuentro todos los códigos, comparo cada producto con lo que se paga en eBay y te aviso cuáles valen la pena. Antes de arrancar, elegí cómo soy:`;
+    $('asstSetupHi').textContent = `Acá podés cambiar mi nombre, mi voz y cómo te aviso en la tienda.`;
   }
   function bindSetup() {
     for (const id of ['asstGender', 'asstModeSel']) $(id).addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { setSeg(id, b.dataset.v); updateSetupIntro(); } });
@@ -256,7 +257,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
       $('asstSetup').close();
       renderAvatar();
       try { synth && synth.cancel(); } catch {}
-      say(intro(), { ms: 20000 }); // tap on "¡Empezamos!" = user gesture, so the iPhone lets it speak
+      say(`¡Listo, ${user()}! Ahora soy ${name()}. ¡Sigamos cazando tesoros!`, { ms: 8000 });
     });
   }
 
@@ -274,6 +275,23 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
   }
 
   bindSetup(); bindPanel(); renderAvatar();
-  if (!st().setup) { if (!navigator.webdriver) openSetup(); } else greetOnFirstTouch(); // automated tests skip the first-run setup
+  // First run = opening the gift: Luna (female voice, talking) is already set; changes live in Settings.
+  // On an iPhone in Safari, first explain how to add it to the home screen (the installed app starts fresh).
+  function showGift() {
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    $('giftInstall').hidden = !(ios && !standalone); $('giftStart').hidden = ios && !standalone;
+    $('gift').hidden = false;
+  }
+  $('giftHere').addEventListener('click', () => { $('giftInstall').hidden = true; $('giftStart').hidden = false; });
+  $('giftGo').addEventListener('click', () => {
+    save({ setup: true, name: st().name || 'Luna', gender: st().gender || 'f', mode: st().mode || 'voice' });
+    $('gift').hidden = true;
+    renderAvatar();
+    try { synth && synth.cancel(); } catch {}
+    say(intro(), { ms: 30000 }); // the tap on "¡Empecemos!" lets the iPhone speak
+    if (startCamera) startCamera(); // and asks for the camera while she listens
+  });
+  if (!st().setup) { if (!navigator.webdriver) showGift(); } else greetOnFirstTouch(); // automated tests skip the welcome
   return { say, ask, openSetup, speak };
 }

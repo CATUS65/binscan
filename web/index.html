@@ -67,6 +67,22 @@
 
 <dialog id="viewer"><img id="viewImg" alt="Foto de la mesa con el producto marcado"><p class="small muted">Tocá para cerrar</p></dialog>
 
+<div id="gift" hidden>
+  <div class="giftCard">
+    <span class="avatar huge">L</span>
+    <h1>¡Hola, Valentina!</h1>
+    <div id="giftInstall" hidden>
+      <p>Tenés un regalo 🎁<br>Para abrirlo, agregalo a tu pantalla de inicio:</p>
+      <ol><li>Tocá <b>Compartir</b> <span class="shareIco">⬆︎</span> (abajo o arriba en Safari)</li><li>Elegí <b>Agregar a inicio</b></li><li>Abrí <b>SuperValeBins</b> desde tu pantalla de inicio</li></ol>
+      <button type="button" id="giftHere" class="linkish">Abrirlo acá igual</button>
+    </div>
+    <div id="giftStart" hidden>
+      <p>Tengo un regalo para vos 🎁</p>
+      <button type="button" id="giftGo" class="primary big">¡Empecemos!</button>
+    </div>
+  </div>
+</div>
+
 <dialog id="asstPanel">
   <div class="asstHead"><span id="asstAvatar" class="avatar">L</span><b id="asstTitle">Luna</b><button type="button" id="asstMode" class="ghost sm">🔊 Hablando</button><button type="button" id="asstClose" class="ghost sm" aria-label="Cerrar">✕</button></div>
   <div id="asstLog"></div>
@@ -92,7 +108,7 @@
     <span class="lbl2">En la tienda, ¿cómo te aviso cuando encuentro algo bueno?</span>
     <div id="asstModeSel" class="seg"><button type="button" data-v="voice">🔊 Hablando</button><button type="button" data-v="silent">🔕 En silencio</button></div>
     <p class="small muted">En silencio te aviso con un destello verde en la pantalla. Lo podés cambiar cuando quieras.</p>
-    <div class="row"><button type="button" id="asstTry" class="ghost">▶︎ Escuchar mi voz</button><button id="asstSave" class="primary">¡Empezamos!</button></div>
+    <div class="row"><button type="button" id="asstTry" class="ghost">▶︎ Escuchar mi voz</button><button id="asstSave" class="primary">Guardar</button></div>
   </form>
 </dialog>
 

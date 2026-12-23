@@ -122,7 +122,8 @@ dialog hr{border:0;border-top:1px solid var(--line);width:100%}
 .avatar[data-g=m],#asstBtn[data-g=m]{background:linear-gradient(135deg,#3aa0ff,#6a5cff)}
 .avatar{width:36px;height:36px;font-size:18px}.avatar.big{width:56px;height:56px;font-size:28px}
 #asstBtn{position:absolute;z-index:4;left:12px;bottom:calc(env(safe-area-inset-bottom) + 150px);width:58px;height:58px;font-size:26px;border:3px solid #fff;box-shadow:0 4px 14px rgba(0,0,0,.5)}
-#asstBubble{position:absolute;z-index:4;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 216px);background:#fff;color:#111;border-radius:18px 18px 18px 4px;padding:12px 14px;font-size:17px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.45)}
+#asstBubble{position:absolute;z-index:4;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 216px);background:#fff;color:#111;border-radius:18px 18px 18px 4px;padding:12px 14px;font-size:17px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.45);max-height:42vh;overflow-y:auto}
+#asstBubble.long{font-size:16px;font-weight:500}
 #asstFlash{position:absolute;inset:0;z-index:3;pointer-events:none;box-shadow:inset 0 0 0 0 rgba(25,224,122,0)}
 #asstFlash.on{animation:asstFlash 1.6s ease-out}
 @keyframes asstFlash{0%,40%{box-shadow:inset 0 0 0 14px rgba(25,224,122,.95);background:rgba(25,224,122,.25)}100%{box-shadow:inset 0 0 0 0 rgba(25,224,122,0);background:transparent}}
@@ -141,3 +142,16 @@ dialog hr{border:0;border-top:1px solid var(--line);width:100%}
 .seg button.on{border-color:var(--g);background:#12301f}
 .lbl2{font-size:14px;color:var(--mut)}
 @media (orientation:landscape) and (max-height:520px){ #asstBtn{bottom:calc(env(safe-area-inset-bottom) + 60px);width:46px;height:46px;font-size:20px} #asstBubble{bottom:calc(env(safe-area-inset-bottom) + 112px);right:40vw} }
+
+/* ---------- gift welcome ---------- */
+#gift{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 30%,#3a1640,#0b0f0d 70%)}
+#gift[hidden]{display:none!important}
+.giftCard{max-width:420px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px}
+.giftCard h1{margin:6px 0 0;font-size:34px}
+.giftCard p{font-size:20px;margin:0}
+.giftCard ol{text-align:left;font-size:18px;line-height:1.5;padding-left:22px}
+.avatar.huge{width:110px;height:110px;font-size:56px;box-shadow:0 0 0 6px rgba(255,95,162,.25),0 0 40px rgba(255,95,162,.5);animation:giftPulse 2s ease-in-out infinite}
+@keyframes giftPulse{50%{transform:scale(1.06)}}
+.primary.big{font-size:24px;padding:16px 44px;border-radius:30px;margin-top:10px}
+.linkish{color:var(--mut);text-decoration:underline;font-size:15px}
+.shareIco{display:inline-block;border:1.5px solid currentColor;border-radius:4px;padding:0 4px;font-size:14px}
