@@ -89,8 +89,8 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
   const table = () => store.settings.table || 1;
   function describe(code, { withTable = false } = {}) {
     const p = store.price(code), d = deal(code), s = store.seen.get(code);
-    let t = `${shortName(code)}${withTable && s ? `, en la mesa ${s.table || 1}` : ''}: se vende a unos ${usd(p)} en eBay`;
-    if (d) t += d.ok ? ` y te dejaría unos ${usd(d.net)} de ganancia` : `, pero con lo que cuesta acá no conviene`;
+    let t = `${shortName(code)}${withTable && s ? `, en la mesa ${s.table || 1}` : ''}: en el mercado de reventa vale unos ${usd(p)}`;
+    if (d) t += d.ok ? ` y te dejaría unos ${usd(d.net)} de ganancia` : `, pero con lo que cuesta acá no es buena oferta`;
     return t;
   }
 
@@ -160,7 +160,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
         if (!lastProduct) return 'Todavía no leí ningún producto. Apuntá la cámara al código de barras.';
         const v = store.verdict(lastProduct);
         if (v === 'pending') return `Estoy consultando el precio de ${shortName(lastProduct)}. Dame un segundo.`;
-        if (v === 'noprice') return `No encontré ${shortName(lastProduct)} a la venta en eBay, así que no te sé decir cuánto vale.`;
+        if (v === 'noprice') return `No encontré el precio de mercado de ${shortName(lastProduct)}, así que esa la tenés que evaluar vos.`;
         return `${describe(lastProduct)}.` + (v === 'above' ? ' ¡Vale la pena, llevalo!' : ' Está por debajo de tu precio mínimo, seguimos buscando.');
       }
       case 'next': setTable(table() + 1); return `¡Dale! ¡Mesa ${table()}, a ver qué hay!`;
@@ -196,13 +196,14 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
   }
 
   /* ---------- greeting (voice needs a first touch on iPhone) ---------- */
-  // First presentation: who I am + how I work (not one label at a time: a whole table at once, compared with eBay)
+  // First presentation: who I am + how I work (not one label at a time: a whole table at once, compared with the resale market price)
   function intro() {
     return `¡Holaaa, ${user()}! ¡Soy ${name()}, tu asistente para cazar tesoros! Te cuento cómo trabajo, que está buenísimo. ` +
       `En una mesa de ofertas hay un montón de productos, cada uno con su código de barras. ¡Pero no hace falta ir uno por uno! ` +
       `Le sacás una foto a la mesa entera, o la recorrés con la cámara, y listo. ` +
-      `Yo encuentro todos los códigos a la vez, me fijo cuánto se vende cada cosa en eBay, ¡y te aviso cuáles valen la pena! ` +
-      `Y si me decís cuánto cuesta acá, te digo cuánto ganás. ¿Vamos?`;
+      `Yo encuentro todos los códigos a la vez, busco el precio de mercado de reventa de cada cosa, ` +
+      `¡y te aviso cuáles son buenas ofertas, para que vos evalúes! ` +
+      `Y si me decís cuánto cuesta acá, te digo cuánto podrías ganar. ¿Vamos?`;
   }
   function greeting() {
     const h = new Date().getHours();
