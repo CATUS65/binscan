@@ -30,6 +30,9 @@
     <div id="focusRing"></div>
     <div id="camMsg"><p><b>SuperValeBins</b> detecta todos los códigos de barras visibles y marca en verde los que superan tu precio mínimo.</p><button id="btnStart" class="primary">Iniciar cámara</button><p class="small">También podés <label class="link">probar con una foto<input id="fileTest" type="file" accept="image/*" hidden></label>.</p></div>
     <div id="finder" hidden><img id="finderSnap" alt="Foto del lugar"><span id="finderTxt"></span><button id="finderStop" class="ghost">Terminar</button></div>
+    <button id="asstBtn" aria-label="Asistente">L</button>
+    <div id="asstBubble" hidden><span id="asstBubbleTxt"></span></div>
+    <div id="asstFlash"></div>
     <div id="tableCtl"><button id="tblMinus" aria-label="Mesa anterior">−</button><span id="tblLbl">Mesa 1</span><button id="tblPlus" aria-label="Siguiente mesa">+</button></div>
     <div id="camCtl">
       <button id="btnTorch" class="icon round" aria-label="Linterna" hidden><svg viewBox="0 0 24 24"><path d="M7 2h10v3l-3 5v12h-4V10L7 5z"/></svg></button>
@@ -64,6 +67,35 @@
 
 <dialog id="viewer"><img id="viewImg" alt="Foto de la mesa con el producto marcado"><p class="small muted">Tocá para cerrar</p></dialog>
 
+<dialog id="asstPanel">
+  <div class="asstHead"><span id="asstAvatar" class="avatar">L</span><b id="asstTitle">Luna</b><button type="button" id="asstMode" class="ghost sm">🔊 Hablando</button><button type="button" id="asstClose" class="ghost sm" aria-label="Cerrar">✕</button></div>
+  <div id="asstLog"></div>
+  <div id="asstChips">
+    <button type="button" data-i="table">¿Qué conviene de esta mesa?</button>
+    <button type="button" data-i="last">¿Cuánto vale lo último?</button>
+    <button type="button" data-i="best">¿Qué fue lo mejor de hoy?</button>
+    <button type="button" data-i="where">¿Dónde está?</button>
+    <button type="button" data-i="next">Siguiente mesa</button>
+    <button type="button" data-i="how">¿Cómo trabajás?</button>
+  </div>
+  <div class="row"><button type="button" id="asstMic" class="primary">🎤 Hablarle</button><button type="button" id="asstEdit" class="ghost">Cambiar nombre, voz o avisos</button></div>
+</dialog>
+
+<dialog id="asstSetup">
+  <form method="dialog">
+    <div class="asstHead"><span id="asstSetupAvatar" class="avatar big">?</span><p id="asstSetupHi"></p></div>
+    <label>¿Cómo te llamás?<input id="asstUser" autocomplete="off"></label>
+    <label>¿Cómo querés que me llame?<input id="asstName" autocomplete="off" placeholder="Escribí un nombre"></label>
+    <div id="asstNameChips" class="chips"><button type="button">Luna</button><button type="button">Bini</button><button type="button">Tesoro</button><button type="button">Nico</button><button type="button">Ofertín</button></div>
+    <span class="lbl2">¿Soy chica o chico?</span>
+    <div id="asstGender" class="seg"><button type="button" data-v="f">👩 Chica</button><button type="button" data-v="m">👨 Chico</button></div>
+    <span class="lbl2">En la tienda, ¿cómo te aviso cuando encuentro algo bueno?</span>
+    <div id="asstModeSel" class="seg"><button type="button" data-v="voice">🔊 Hablando</button><button type="button" data-v="silent">🔕 En silencio</button></div>
+    <p class="small muted">En silencio te aviso con un destello verde en la pantalla. Lo podés cambiar cuando quieras.</p>
+    <div class="row"><button type="button" id="asstTry" class="ghost">▶︎ Escuchar mi voz</button><button id="asstSave" class="primary">¡Empezamos!</button></div>
+  </form>
+</dialog>
+
 <dialog id="settings">
   <form method="dialog" id="setForm">
     <h2>Ajustes</h2>
@@ -85,6 +117,7 @@
       <select id="detector"><option value="auto">Automático (nativo si existe, si no ZXing)</option><option value="zxing">ZXing WASM</option><option value="native">BarcodeDetector nativo</option></select>
     </label>
     <label class="chk"><input id="hiRes" type="checkbox"> Resolución 4K (lee más códigos de lejos; desactivalo si el teléfono se calienta)</label>
+    <button type="button" id="btnAsstSettings" class="ghost">Asistente: nombre, voz y avisos</button>
     <label class="chk"><input id="sound" type="checkbox"> Sonido</label>
     <label class="chk"><input id="vibrate" type="checkbox"> Vibración</label>
     <label>Re-consultar precios guardados después de (días)<input id="cacheDays" type="number" min="1" max="365"></label>

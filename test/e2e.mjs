@@ -35,11 +35,12 @@ try {
     page.on('pageerror', e => { console.log('pageerror', e.message); failures++; });
     await page.goto(BASE + '/');
     for (const sc of scenes) {
+      const seq0 = await page.evaluate(() => window.__binscan.perf.photoSeq || 0);
       await page.setInputFiles('#fileTest', OUT + sc.file);
-      await page.waitForFunction(n => window.__binscan.tracks.size > 0 && document.getElementById('stillImg').src.length > 0, null, { timeout: 30000 });
+      await page.waitForFunction(n => (window.__binscan.perf.photoSeq || 0) > n, seq0, { timeout: 60000 });
       await sleep(300);
       const got = await page.evaluate(() => [...window.__binscan.tracks.keys()]);
-      const ms = await page.evaluate(() => window.__binscan.perf.ms);
+      const ms = await page.evaluate(() => window.__binscan.perf.lastPhoto.ms);
       const expP = sc.products.map(p => classify(p.text, p.format.replace('-', '')).code);
       const expA = sc.amazon;
       const hitP = expP.filter(c => got.includes(c)).length;
