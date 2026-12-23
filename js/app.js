@@ -3,13 +3,14 @@ import { Camera } from './camera.js';
 import { createDetector } from './detector/index.js';
 import { providers, rankSpeed } from './providers/index.js';
 import * as loc from './locator.js';
+import { createAssistant } from './assistant.js';
 
 const $ = id => document.getElementById(id);
 const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '2.4.1';
+const VERSION = '2.5.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -231,8 +232,8 @@ function beep() {
 }
 store.addEventListener('hit', e => {
   makePinPhoto(e.detail.code);
-  beep();
-  if (store.settings.vibrate && navigator.vibrate) navigator.vibrate([80, 40, 80]);
+  // the assistant announces it (voice, or flash + vibration in silent mode); the beep only when it talks
+  if (!(store.settings.asst && store.settings.asst.mode === 'silent')) beep();
 });
 
 /* ---------- camera start ---------- */
@@ -327,6 +328,7 @@ async function analyzePhoto(file) {
   const t0 = performance.now();
   const res = await detectTiled(bmp, (i, n) => showBanner(`Analizando foto ${bmp.width}×${bmp.height}… ${Math.round(i / n * 100)}%`, 'warn'));
   const found = await scanOnce(bmp, bmp.width, bmp.height, { single: true, found: res });
+  perf.photoSeq = (perf.photoSeq || 0) + 1;
   perf.lastPhoto = { w: bmp.width, h: bmp.height, codes: found.length, ms: Math.round(performance.now() - t0) };
   showBanner(found.length ? `Foto: ${found.length} código(s) encontrados. Tocá + para pasar a la mesa siguiente.` : 'Foto: no encontré códigos. Acercate un poco más o sacá la foto más de frente.', 'warn', 6000);
 }
@@ -543,6 +545,12 @@ $('btnDiagCopy').addEventListener('click', async () => {
 bindTop();
 requestAnimationFrame(draw);
 store.load().then(renderStatus);
+const assistant = createAssistant({
+  store, deal, startFinder, showBanner,
+  setTable: n => setTable(n, { stopPropagation() {} }),
+  titleOf: code => { const r = store.codes.get(code); return r && r.result && r.result.title; }
+});
+window.__binscan.assistant = assistant;
 $('about').textContent = `SuperValeBins ${VERSION}`;
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 // If camera permission was already granted, start right away.
