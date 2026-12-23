@@ -164,14 +164,14 @@ try {
     await page.waitForFunction(() => window.__binscan.store.settings.provider !== 'auto', null, { timeout: 10000 });
     const prov = await page.evaluate(() => window.__binscan.store.settings.provider);
     check(prov === 'proxy', `auto-detects the BinScan server -> eBay prices (provider=${prov}), status chip "${await page.textContent('#stProv')}"`);
-    check((await page.textContent('#top')).includes('Precio mínimo eBay') && (await page.textContent('#top')).includes('Precio en caja/mesa'), 'top panel: "Precio mínimo eBay" + "Precio en caja/mesa"');
+    check((await page.textContent('#top')).includes('Precio mínimo') && (await page.textContent('#top')).includes('Precio en caja/mesa'), 'top panel: "Precio mínimo" + "Precio en caja/mesa"');
     await page.setInputFiles('#fileTest', OUT + 'wide-24.png');
     await page.waitForFunction(() => { const c = window.__binscan.store.counters(); return c.read > 10 && c.pending === 0; }, null, { timeout: 30000 }).catch(() => {});
     await page.click('#tabs button[data-view=findView]');
     await page.check('#showAll');
     await sleep(400);
     const txt = await page.textContent('#list');
-    check(/Precio eBay/.test(txt) && /anuncios? nuevos?/.test(txt), 'findings say "Precio eBay" with number of new listings and range');
+    check(/Precio de mercado/.test(txt) && /publicaci(ón nueva|ones nuevas)/.test(txt), 'findings say "Precio de mercado" with number of new listings and range');
     const firstOk = page.locator('#list li.above').first();
     const before = await firstOk.locator('.deal b').textContent();
     await firstOk.locator('input.box').fill('500');
@@ -184,7 +184,7 @@ try {
     await page.screenshot({ path: OUT + 'shot-ebay.png' });
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnCsv')]);
     const csv = fs.readFileSync(await dl.path(), 'utf8');
-    check(csv.split('\n')[0].includes('precio_ebay_mediana') && csv.includes('500'), 'CSV has eBay median, box price and verdict');
+    check(csv.split('\n')[0].includes('precio_mercado') && csv.includes('500'), 'CSV has eBay median, box price and verdict');
     await browser.close();
   }
 

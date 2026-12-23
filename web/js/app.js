@@ -10,7 +10,7 @@ const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '2.5.1';
+const VERSION = '2.5.2';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -140,7 +140,7 @@ function draw() {
     // Many codes on screen (table photo): short labels, and none for pending / no-price ones
     const txt = dense
       ? (tr.kind === 'amazon' ? 'Amazon' : v === 'above' || v === 'below' ? money(p) : '')
-      : tr.kind === 'amazon' ? `Etiqueta Amazon · buscá el código del producto` : v === 'pending' ? 'consultando…' : v === 'noprice' ? (title(code) || 'sin precio eBay') : `eBay ${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
+      : tr.kind === 'amazon' ? `Etiqueta Amazon · buscá el código del producto` : v === 'pending' ? 'consultando…' : v === 'noprice' ? (title(code) || 'sin precio de mercado') : `${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
     if (!txt) { octx.globalAlpha = 1; continue; }
     octx.font = `700 ${v === 'above' ? 18 : 14}px system-ui,sans-serif`;
     const tw = octx.measureText(txt).width + 12;
@@ -161,7 +161,7 @@ async function makePinPhoto(code) {
   const s = store.seen.get(code);
   if (!s || s.snap || pinBusy.has(code) || !loc.hasFrame(code)) return;
   pinBusy.add(code);
-  try { store.setSnap(code, await loc.composePin(code, `Mesa ${s.table || 1} · eBay ${money(store.price(code))}`)); } catch (e) { console.warn(e); }
+  try { store.setSnap(code, await loc.composePin(code, `Mesa ${s.table || 1} · ${money(store.price(code))}`)); } catch (e) { console.warn(e); }
   pinBusy.delete(code);
 }
 
@@ -371,14 +371,14 @@ function renderFindings() {
     const x = r.extra || {}, eb = x.ebay || null;
     const price = store.price(s.code);
     const d = deal(s.code);
-    const ebLine = eb ? (eb.count ? `${eb.count} anuncio${eb.count === 1 ? '' : 's'} nuevo${eb.count === 1 ? '' : 's'} · ${money(eb.min)}–${money(eb.max)}${eb.count < 3 ? ' · pocos datos' : ''}`
-      : `sin anuncios nuevos${eb.otherMedian != null ? ` · otros estados ${money(eb.otherMedian)} (${eb.otherCount})` : ''}`) : '';
+    const ebLine = eb ? (eb.count ? `${eb.count} publicaci${eb.count === 1 ? 'ón nueva' : 'ones nuevas'} · ${money(eb.min)}–${money(eb.max)}${eb.count < 3 ? ' · pocos datos' : ''}`
+      : `sin publicaciones nuevas${eb.otherMedian != null ? ` · otros estados ${money(eb.otherMedian)} (${eb.otherCount})` : ''}`) : '';
     const sp = rankSpeed(x.rank);
     const rankTxt = x.rank ? `<span class="rk ${sp.cls}">#${Number(x.rank).toLocaleString('es')}${x.category ? ' en ' + esc(x.category) : ''} · ${sp.label}</span>` : '';
     const img = r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<img alt="">';
     const ebayUrl = (r.url && r.url.includes('ebay.com')) ? r.url : `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(s.code)}&LH_BIN=1&LH_ItemCondition=1000`;
     return `${hdr}<li class="${verdict}${s.dismissed ? ' dis' : ''}">${img}
-      <div><div class="lbl">Precio eBay <small>(mediana, nuevos, precio fijo)</small></div>
+      <div><div class="lbl">Precio de mercado <small>(reventa, nuevos)</small></div>
       <div class="p">${verdict === 'pending' ? '…' : money(price)}</div><div class="t">${esc(r.title || 'Sin datos')}</div>
       ${ebLine ? `<div class="m">${esc(ebLine)}</div>` : ''}${rankTxt ? `<div class="m">${rankTxt}</div>` : ''}
       <div class="m"><span class="tb">Mesa ${tb}</span>${esc(s.label)} ${esc(s.code)} · ${t}</div></div>
@@ -386,8 +386,8 @@ function renderFindings() {
       <a href="https://www.amazon.com/s?k=${encodeURIComponent(s.code)}" target="_blank" rel="noopener">Amazon ↗</a>
       <button class="x" data-code="${esc(s.code)}">${s.dismissed ? 'Restaurar' : 'Descartar'}</button></div>
       <div class="cmp"><label>Precio en caja/mesa <span class="money sm"><b>$</b><input class="box" data-code="${esc(s.code)}" type="number" inputmode="decimal" min="0" step="0.25" value="${s.boxPrice ?? ''}" placeholder="${esc(store.settings.unitCost || '—')}"></span></label>
-      ${d ? `<div class="deal ${d.ok ? 'ok' : 'no'}"><b>${d.ok ? 'Conviene ✓' : 'No conviene ✗'}</b> ganancia est. ${signed(d.net)}${d.pct != null ? ` (${d.pct}%)` : ''}<small>eBay ${money(price)} − comisión ${money(d.fee)} − caja ${money(d.paid)} · sin envío</small></div>`
-        : `<div class="deal"><small>${price == null ? 'Sin precio eBay para comparar' : 'Poné el precio de la caja/mesa para ver si conviene'}</small></div>`}</div>
+      ${d ? `<div class="deal ${d.ok ? 'ok' : 'no'}"><b>${d.ok ? 'Conviene ✓' : 'No conviene ✗'}</b> ganancia est. ${signed(d.net)}${d.pct != null ? ` (${d.pct}%)` : ''}<small>mercado ${money(price)} − comisión ${money(d.fee)} − caja ${money(d.paid)} · sin envío</small></div>`
+        : `<div class="deal"><small>${price == null ? 'Sin precio de mercado para comparar' : 'Poné el precio de la caja/mesa para ver si conviene'}</small></div>`}</div>
       ${s.snap ? `<button class="snap" data-code="${esc(s.code)}" aria-label="Ver foto del lugar"><img src="${s.snap}" alt="Foto de la mesa con el producto marcado"></button>` : ''}</li>`;
   }).join('');
   $('empty').hidden = items.length > 0;
@@ -429,7 +429,7 @@ $('tableCtl').addEventListener('click', e => e.stopPropagation());
 renderTable();
 
 $('btnCsv').addEventListener('click', () => {
-  const rows = [['mesa', 'codigo', 'tipo', 'titulo', 'precio_ebay_mediana', 'ebay_anuncios_nuevos', 'ebay_min', 'ebay_max', 'ebay_otros_estados_mediana',
+  const rows = [['mesa', 'codigo', 'tipo', 'titulo', 'precio_mercado', 'publicaciones_nuevas', 'precio_min', 'precio_max', 'otros_estados_mediana',
     'precio_caja', 'comision_ebay', 'ganancia_estimada', 'conviene', 'estado', 'descartado', 'hora', 'link_ebay', 'fuente']];
   for (const { sighting: s, rec, verdict } of store.findings({ all: true })) {
     const r = (rec && rec.result) || {};
@@ -456,7 +456,7 @@ function showBanner(msg, cls = '', ms = 0) {
   clearTimeout(bannerTimer);
   bannerTimer = ms ? setTimeout(() => { b.hidden = true; bannerTimer = null; }, ms) : null;
 }
-const PROV_NAMES = { mock: 'Demo', keepa: 'Keepa', upcitemdb: 'UPCitemdb', proxy: 'eBay', auto: '…' };
+const PROV_NAMES = { mock: 'Demo', keepa: 'Keepa', upcitemdb: 'UPCitemdb', proxy: 'Mercado', auto: '…' };
 let renderQueued = false;
 function renderStatus() {
   if (renderQueued) return;
@@ -472,7 +472,7 @@ function renderStatus() {
     $('cRead').textContent = c.read; $('cDone').textContent = c.consulted; $('cAbove').textContent = c.above; $('cNo').textContent = c.noPrice;
     $('badge').textContent = c.above;
     if (store.blocked) showBanner(`${store.blocked} — tocá ⚙︎ Ajustes para corregirlo.`);
-    else if (store.namesOnly && !sessionStorage.getItem('namesWarned')) { sessionStorage.setItem('namesWarned', 1); showBanner('Nombres y fotos reales. Los precios de eBay aparecen cuando esté aprobada tu cuenta de eBay.', 'warn', 7000); }
+    else if (store.namesOnly && !sessionStorage.getItem('namesWarned')) { sessionStorage.setItem('namesWarned', 1); showBanner('Nombres y fotos reales. Los precios de mercado aparecen en cuanto el servidor esté listo.', 'warn', 7000); }
     else if (store.settings.provider === 'mock' && !sessionStorage.getItem('mockWarned')) { sessionStorage.setItem('mockWarned', 1); showBanner(`Modo Demo (precios de prueba)${store.demoReason ? ': ' + store.demoReason : ''}. Igual podés escanear.`, 'warn', 7000); }
     else if (store.lastError && c.pending) showBanner(store.lastError, 'warn');
     else if (!bannerTimer) showBanner('');
@@ -516,7 +516,7 @@ $('btnTestKey').addEventListener('click', async () => {
   try {
     const pv = store.settings.provider === 'auto' ? 'proxy' : store.settings.provider;
     const r = await providers[pv].lookup('885909950805', store.providerOpts(pv)); // Apple TV remote UPC
-    out.textContent = r.status === 'found' ? `OK ✓ (${r.title.slice(0, 40)} · eBay ${money(r.price)})` : 'Conecta OK ✓ (código de prueba sin resultados)';
+    out.textContent = r.status === 'found' ? `OK ✓ (${r.title.slice(0, 40)} · ${money(r.price)})` : 'Conecta OK ✓ (código de prueba sin resultados)';
   } catch (e) { out.textContent = `Error: ${e.message}`; }
 });
 $('btnNewSession').addEventListener('click', async () => { await store.newSession(); renderTable(); tracks.clear(); renderFindings(); $('testOut').textContent = 'Nueva sesión iniciada.'; });
