@@ -546,7 +546,7 @@ bindTop();
 requestAnimationFrame(draw);
 store.load().then(renderStatus);
 const assistant = createAssistant({
-  store, deal, startFinder, showBanner,
+  store, deal, startFinder, showBanner, startCamera,
   setTable: n => setTable(n, { stopPropagation() {} }),
   titleOf: code => { const r = store.codes.get(code); return r && r.result && r.result.title; }
 });
