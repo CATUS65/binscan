@@ -9,6 +9,32 @@ const FEMALE = /paulina|monica|mónica|marisol|isabela|angelica|angélica|soleda
 const MALE = /jorge|diego|juan|carlos|enrique|pablo|alvaro|álvaro|jose|josé|raul|raúl|gonzalo|tomas|tomás|male|hombre/i;
 const LANG_ORDER = ['es-AR', 'es-419', 'es-US', 'es-MX', 'es-ES'];
 
+// Luna's real recorded voice (web/audio/luna/*.mp3). A phrase is played from its recording when the text
+// matches exactly and the file is listed in clips.json; anything else (products, prices, other names) uses
+// the phone's built-in voice. A missing or broken file falls back to the built-in voice too.
+const CLIP_TEXT = {
+  'intro': '¡Holaaa, Valentina! ¡Soy Luna, tu asistente para cazar tesoros! Te cuento cómo trabajo, que está buenísimo. En una mesa de ofertas hay un montón de productos, cada uno con su código de barras. ¡Pero no hace falta ir uno por uno! Le sacás una foto a la mesa entera, o la recorrés con la cámara, y listo. Yo encuentro todos los códigos a la vez, busco el precio de mercado de reventa de cada cosa, ¡y te aviso cuáles son buenas ofertas, para que vos evalúes! Y si me decís cuánto cuesta acá, te digo cuánto podrías ganar. ¿Vamos?',
+  'hola-dia-1': '¡Buen díaaa, Valentina! ¡Soy Luna y hoy salimos a cazar tesoros! Sacale una foto a la mesa y yo me encargo.',
+  'hola-dia-2': '¡Buen díaaa, Valentina! ¡Hoy encontramos algo bueno, lo presiento! Mostrame la primera mesa.',
+  'hola-tarde-1': '¡Buenas tardes, Valentina! ¡Soy Luna y hoy salimos a cazar tesoros! Sacale una foto a la mesa y yo me encargo.',
+  'hola-tarde-2': '¡Buenas tardes, Valentina! ¡Hoy encontramos algo bueno, lo presiento! Mostrame la primera mesa.',
+  'hola-noche-1': '¡Buenas noches, Valentina! ¡Soy Luna y hoy salimos a cazar tesoros! Sacale una foto a la mesa y yo me encargo.',
+  'hola-noche-2': '¡Buenas noches, Valentina! ¡Hoy encontramos algo bueno, lo presiento! Mostrame la primera mesa.',
+  'hola-energia': '¡Hola, Valentina! ¡Luna lista y con toda la energía! Recorré la mesa con la cámara y te aviso.',
+  'hola-corto': '¡Holaaa, Valentina! ¡Soy Luna, tu asistente para cazar tesoros! ¿Qué mesa miramos?',
+  'ayuda': 'Mostrame una mesa, con una foto o recorriéndola con la cámara, y te digo qué vale la pena. Después preguntame: qué conviene de esta mesa, cuánto vale lo último, qué fue lo mejor de hoy, dónde está, o decime siguiente mesa.',
+  'no-entendi': 'No te entendí, Valentina. Probá con: qué conviene de esta mesa, cuánto vale lo último, o qué fue lo mejor de hoy.',
+  'gracias-1': '¡De nada, Valentina! ¡Para eso estoy!',
+  'gracias-2': '¡Un placer! ¡Sigamos cazando!',
+  'gracias-3': '¡La genia sos vos, Valentina!',
+  'silencio': '¡Ok! Modo silencio. Te aviso con un destello verde en la pantalla.',
+  'vuelvo-a-hablar': '¡Buenísimo! Vuelvo a hablar, Valentina.',
+  'sin-mesas': '¡Todavía no miramos ninguna mesa! ¡Vamos a la primera!',
+  'evalua-vos': 'No encontré el precio de mercado de ese producto, así que esa la tenés que evaluar vos.'
+};
+const CLIP_BY_TEXT = Object.fromEntries(Object.entries(CLIP_TEXT).map(([k, t]) => [t, k]));
+const CLIP_DIR = new URL('../audio/luna/', import.meta.url);
+
 export function createAssistant({ store, deal, startFinder, setTable, showBanner, titleOf, startCamera }) {
   const st = () => store.settings.asst || {};
   const save = patch => store.saveSettings({ asst: { ...st(), ...patch } });
@@ -31,8 +57,40 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
     const sorted = [...voices].sort((a, b) => rank(a) - rank(b));
     return sorted.find(v => want.test(v.name)) || sorted.find(v => !avoid.test(v.name)) || sorted[0] || null;
   }
+  const clips = new Map(); // key -> HTMLAudioElement (preloaded)
+  let nowPlaying = null;
+  const clipsReady = fetch(new URL('clips.json', CLIP_DIR)).then(r => (r.ok ? r.json() : [])).then(list => {
+    for (const k of Array.isArray(list) ? list : []) {
+      if (!CLIP_TEXT[k]) continue;
+      const a = new Audio(); a.preload = 'auto'; a.src = new URL(`${k}.mp3`, CLIP_DIR).href;
+      a.addEventListener('error', () => clips.delete(k)); // broken/missing file -> built-in voice from now on
+      clips.set(k, a);
+    }
+  }).catch(() => {});
+  const hasClip = k => clips.has(k);
+  function stopVoice() {
+    try { synth && synth.cancel(); } catch {}
+    if (nowPlaying) { try { nowPlaying.pause(); } catch {} nowPlaying = null; }
+  }
   function speak(text, { force = false } = {}) {
-    if (!synth || (!force && st().mode === 'silent')) return;
+    if (!force && st().mode === 'silent') return;
+    const a = clips.get(CLIP_BY_TEXT[text]);
+    if (a) {
+      stopVoice();
+      let fell = false;
+      const fallback = () => { if (!fell) { fell = true; nowPlaying = null; ttsSpeak(text); } };
+      try {
+        a.currentTime = 0; nowPlaying = a;
+        a.onerror = fallback;
+        const p = a.play(); // called right inside the tap, so the iPhone allows it
+        if (p && p.catch) p.catch(fallback);
+        return;
+      } catch { fallback(); return; }
+    }
+    ttsSpeak(text);
+  }
+  function ttsSpeak(text) {
+    if (!synth) return;
     try {
       const u = new SpeechSynthesisUtterance(text.replace(/\$(\d+(?:\.\d+)?)/g, (m, n) => usd(Number(n))));
       const v = chooseVoice();
@@ -186,7 +244,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
   function listen() {
     if (!SR) { say('Tu teléfono no me deja escucharte acá. Tocá una de las preguntas.', { voice: false }); return; }
     if (rec) { try { rec.stop(); } catch {} rec = null; return; }
-    try { synth && synth.cancel(); } catch {}
+    stopVoice();
     rec = new SR(); rec.lang = 'es-AR'; rec.interimResults = false; rec.maxAlternatives = 1;
     $('asstMic').classList.add('on');
     rec.onresult = e => ask(e.results[0][0].transcript);
@@ -208,13 +266,16 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
   function greeting() {
     const h = new Date().getHours();
     const hi = h < 12 ? '¡Buen díaaa' : h < 20 ? '¡Buenas tardes' : '¡Buenas noches';
-    return pick([
+    const all = [
       `${hi}, ${user()}! ¡Soy ${name()} y hoy salimos a cazar tesoros! Sacale una foto a la mesa y yo me encargo.`,
       `¡Hola, ${user()}! ¡${name()} ${g('lista', 'listo')} y con toda la energía! Recorré la mesa con la cámara y te aviso.`,
       `${hi}, ${user()}! ¡Hoy encontramos algo bueno, lo presiento! Mostrame la primera mesa.`
-    ]);
+    ];
+    const recorded = all.filter(t => hasClip(CLIP_BY_TEXT[t])); // her real voice whenever there is one
+    return pick(recorded.length ? recorded : all);
   }
-  function greetOnFirstTouch() {
+  async function greetOnFirstTouch() {
+    await Promise.race([clipsReady, new Promise(r => setTimeout(r, 1500))]);
     const text = greeting();
     $('asstBubbleTxt').textContent = text; $('asstBubble').hidden = false;
     log.push({ who: 'a', text }); renderLog();
@@ -247,7 +308,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
       const prev = { ...st() };
       store.settings.asst = { ...prev, gender: $('asstGender').dataset.v || 'f', name: $('asstName').value.trim() || 'Luna' };
       const u = store.settings.userName; store.settings.userName = $('asstUser').value.trim() || 'Valentina';
-      try { synth && synth.cancel(); } catch {}
+      stopVoice();
       speak(`¡Holaaa, ${user()}! ¡Soy ${name()}, tu asistente para cazar tesoros! ¿Vamos?`, { force: true });
       store.settings.asst = prev; store.settings.userName = u;
     });
@@ -257,7 +318,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
       save({ setup: true, name: $('asstName').value.trim() || 'Luna', gender: $('asstGender').dataset.v || 'f', mode: $('asstModeSel').dataset.v || 'voice' });
       $('asstSetup').close();
       renderAvatar();
-      try { synth && synth.cancel(); } catch {}
+      stopVoice();
       say(`¡Listo, ${user()}! Ahora soy ${name()}. ¡Sigamos cazando tesoros!`, { ms: 8000 });
     });
   }
@@ -289,10 +350,10 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
     save({ setup: true, name: st().name || 'Luna', gender: st().gender || 'f', mode: st().mode || 'voice' });
     $('gift').hidden = true;
     renderAvatar();
-    try { synth && synth.cancel(); } catch {}
+    stopVoice();
     say(intro(), { ms: 30000 }); // the tap on "¡Empecemos!" lets the iPhone speak
     if (startCamera) startCamera(); // and asks for the camera while she listens
   });
   if (!st().setup) { if (!navigator.webdriver) showGift(); } else greetOnFirstTouch(); // automated tests skip the welcome
-  return { say, ask, openSetup, speak };
+  return { say, ask, openSetup, speak, clipsReady, hasClip: k => hasClip(k) };
 }
