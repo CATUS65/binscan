@@ -2,7 +2,7 @@
 // Secrets (Cloudflare dashboard → Settings → Variables and Secrets): EBAY_CLIENT_ID, EBAY_CLIENT_SECRET.
 // Optional vars: PROVIDER (market|mock), UPCITEMDB_KEY, APP_TOKEN, EBAY_MARKETPLACE, CACHE_DAYS, EBAY_API_BASE, UPCITEMDB_BASE (tests).
 import { providers, RateLimitError, AuthError } from '../web/js/providers/index.js';
-import { getToken } from '../web/js/providers/ebay.js';
+import { getToken, byImage } from '../web/js/providers/ebay.js';
 import { namesOnlyMode } from '../web/js/providers/market.js';
 import { classify } from '../web/js/classify.js';
 
@@ -25,7 +25,7 @@ function cors(req, env) {
   const allowed = (env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim());
   if (!origin || !(allowed.includes('*') || allowed.includes(origin))) return {};
   return { 'access-control-allow-origin': allowed.includes('*') ? '*' : origin, 'access-control-allow-headers': 'X-App-Token, Content-Type',
-    'access-control-allow-methods': 'GET, OPTIONS', vary: 'Origin' };
+    'access-control-allow-methods': 'GET, POST, OPTIONS', vary: 'Origin' };
 }
 
 export default {
@@ -64,6 +64,19 @@ export default {
       } catch (e) {
         if (e instanceof RateLimitError) return json({ error: e.message, retryAfterMs: e.retryAfterMs }, 429, h);
         if (e instanceof AuthError) return json({ error: `Servidor mal configurado: ${e.message}` }, 503, h);
+        return json({ error: e.message }, 502, h);
+      }
+    }
+    if (url.pathname === '/api/image' && req.method === 'POST') {
+      if (env.APP_TOKEN && req.headers.get('x-app-token') !== env.APP_TOKEN) return json({ error: 'Token de la app inválido' }, 401, h);
+      if (prov !== 'market') return json({ status: 'notfound', source: 'ebay-image' }, 200, h);
+      let body = null; try { body = await req.json(); } catch {}
+      const img = body && typeof body.image === 'string' ? body.image.replace(/^data:image\/\w+;base64,/, '') : '';
+      if (!img || img.length > 3_000_000) return json({ error: 'Foto inválida o muy grande' }, 400, h);
+      try { return json(await byImage(img, opts(env)), 200, h); }
+      catch (e) {
+        if (e instanceof RateLimitError) return json({ error: e.message, retryAfterMs: e.retryAfterMs }, 429, h);
+        if (e instanceof AuthError) return json({ error: e.message }, 503, h);
         return json({ error: e.message }, 502, h);
       }
     }
