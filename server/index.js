@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { providers, RateLimitError, AuthError } from '../web/js/providers/index.js';
 import { classify } from '../web/js/classify.js';
-import { getToken as ebayToken } from '../web/js/providers/ebay.js';
+import { getToken as ebayToken, byImage as ebayByImage } from '../web/js/providers/ebay.js';
 import { namesOnlyMode } from '../web/js/providers/market.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -110,7 +110,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', ORIGINS.includes('*') ? '*' : origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Headers', 'X-App-Token, Content-Type');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   }
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
@@ -140,6 +140,20 @@ app.get('/api/lookup', auth, async (req, res) => {
   } catch (e) {
     if (e instanceof RateLimitError) return res.status(429).json({ error: e.message, retryAfterMs: e.retryAfterMs });
     if (e instanceof AuthError) return res.status(503).json({ error: `Servidor mal configurado: ${e.message}` });
+    res.status(502).json({ error: e.message });
+  }
+});
+
+// Price by photo (items with only an Amazon sticker): eBay image search
+app.post('/api/image', auth, express.json({ limit: '4mb' }), async (req, res) => {
+  if (!(PROVIDER === 'market' || PROVIDER === 'ebay') || !hasKeys()) return res.json({ status: 'notfound', source: 'ebay-image' });
+  const img = typeof (req.body && req.body.image) === 'string' ? req.body.image.replace(/^data:image\/\w+;base64,/, '') : '';
+  if (!img) return res.status(400).json({ error: 'Foto inválida' });
+  stats.images = (stats.images || 0) + 1;
+  try { res.json(await ebayByImage(img, { ...providerOpts(), fetch: globalThis.fetch.bind(globalThis) })); }
+  catch (e) {
+    if (e instanceof RateLimitError) return res.status(429).json({ error: e.message, retryAfterMs: e.retryAfterMs });
+    if (e instanceof AuthError) return res.status(503).json({ error: e.message });
     res.status(502).json({ error: e.message });
   }
 });

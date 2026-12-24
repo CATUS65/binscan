@@ -28,7 +28,7 @@ export class Store extends EventTarget {
     this.pausedUntil = 0;
     this.blocked = '';           // auth / config problem message
     this.lastError = '';
-    this.alerted = new Set();
+    this.alerted = new Set(); this.imaging = new Set(); this.imageTried = new Map();
   }
 
   // 'auto': use the BinScan server (eBay prices) if there is one, otherwise the demo.
@@ -125,8 +125,12 @@ export class Store extends EventTarget {
 
   // 'above' | 'below' | 'pending' | 'noprice' | 'amazon'
   verdict(code, kind = 'product') {
-    if (kind === 'amazon') return 'amazon';
     const r = this.codes.get(code);
+    if (kind === 'amazon' || (this.seen.get(code) || {}).kind === 'amazon') {
+      // Amazon sticker: priced from a photo of the product (eBay image search)
+      if (this.imaging.has(code)) return 'pending';
+      if (!(r && r.result && r.result.extra && r.result.extra.byImage && r.result.price != null)) return 'amazon';
+    }
     if (!r || r.status === 'queued' || r.status === 'pending' || r.status === 'error') return 'pending';
     const p = r.status === 'notfound' ? null : this.price(code);
     if (p == null) return 'noprice';
@@ -142,6 +146,34 @@ export class Store extends EventTarget {
     s.alerted = true;
     db.putSighting(s).catch(() => {});
     this.dispatchEvent(new CustomEvent('hit', { detail: { code, rec: this.codes.get(code) } }));
+  }
+
+  // Price for an item that only has an Amazon X00/LPN sticker: search the market by a photo of the product.
+  async imageLookup(code, dataUrl, { force = false } = {}) {
+    const s = this.seen.get(code);
+    if (!s || !dataUrl || this.imaging.has(code)) return;
+    const rec = this.codes.get(code);
+    if (!force && rec && rec.result && rec.result.extra && rec.result.extra.byImage) return;
+    if (!force && (this.imageTried.get(code) || 0) >= 2) return;
+    this.imageTried.set(code, (this.imageTried.get(code) || 0) + 1);
+    if (!s.snap || force) this.setSnap(code, dataUrl);
+    this.imaging.add(code); this.emit({ code });
+    try {
+      let result;
+      if (this.settings.provider === 'mock') result = await providers.mock.byImage(code);
+      else {
+        const base = (this.settings.proxyUrl || '').trim().replace(/\/+$/, '') || location.origin;
+        const tok = (this.settings.proxyToken || '').trim();
+        const res = await fetch(`${base}/api/image`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tok ? { 'X-App-Token': tok } : {}) }, body: JSON.stringify({ image: dataUrl }) });
+        result = await res.json().catch(() => null);
+        if (!res.ok || !result) throw new Error((result && result.error) || `HTTP ${res.status}`);
+      }
+      const r = { code, status: result.status === 'found' ? 'done' : 'notfound', result: { ...result, extra: { ...(result.extra || {}), byImage: true } }, provider: this.settings.provider, lookedUpAt: Date.now() };
+      this.codes.set(code, r); db.putCode(r).catch(() => {});
+    } catch (e) { this.lastError = `Búsqueda por foto: ${e.message}`; }
+    this.imaging.delete(code);
+    this.emit({ code });
+    this.maybeAlert(code);
   }
 
   setBoxPrice(code, value) {
@@ -188,8 +220,9 @@ export class Store extends EventTarget {
     let read = 0, consulted = 0, above = 0, noPrice = 0, amazon = 0, pending = 0;
     for (const s of this.seen.values()) {
       read++;
-      if (s.kind === 'amazon') { amazon++; noPrice++; continue; }
       const v = this.verdict(s.code);
+      if (s.kind === 'amazon') amazon++;
+      if (v === 'amazon') { noPrice++; continue; }
       if (v === 'pending') pending++;
       else consulted++;
       if (v === 'above') above++;
@@ -267,7 +300,7 @@ export class Store extends EventTarget {
   findings({ all = false } = {}) {
     const out = [];
     for (const s of this.seen.values()) {
-      if (s.kind !== 'product') continue;
+      if (s.kind !== 'product' && s.kind !== 'amazon') continue;
       const rec = this.codes.get(s.code);
       const v = this.verdict(s.code);
       if (!all && (v !== 'above' || s.dismissed)) continue;

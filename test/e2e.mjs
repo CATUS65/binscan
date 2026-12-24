@@ -172,6 +172,11 @@ try {
     await sleep(400);
     const txt = await page.textContent('#list');
     check(/Precio de mercado/.test(txt) && /publicaci(ón nueva|ones nuevas)/.test(txt), 'findings say "Precio de mercado" with number of new listings and range');
+    await page.waitForFunction(() => [...window.__binscan.store.seen.values()].some(x => x.kind === 'amazon' && window.__binscan.store.price(x.code) != null), null, { timeout: 15000 }).catch(() => {});
+    const amz = await page.evaluate(() => { const st = window.__binscan.store; return [...st.seen.values()].filter(x => x.kind === 'amazon').map(x => ({ code: x.code, price: st.price(x.code), v: st.verdict(x.code), snap: !!x.snap })); });
+    check(amz.length >= 1 && amz.every(a => a.price != null && a.snap), `Amazon-sticker items priced by photo: ${JSON.stringify(amz.slice(0, 3))}`);
+    await page.click('#tabs button[data-view=scanView]'); await page.click('#tabs button[data-view=findView]'); await sleep(300);
+    check(/estimado por foto/.test(await page.textContent('#list')) && (await page.locator('#list button.refoto').count()) >= 1, 'findings show "estimado por foto" + "📷 Otra foto" for Amazon-sticker items');
     const firstOk = page.locator('#list li.above').first();
     const before = await firstOk.locator('.deal b').textContent();
     await firstOk.locator('input.box').fill('500');

@@ -33,6 +33,18 @@ export function startFakeApis(port) {
       }));
       return send(200, { total: n, limit: 50, offset: 0, itemSummaries: items });
     }
+    if (u.pathname === '/buy/browse/v1/item_summary/search_by_image' && req.method === 'POST') {
+      stats.image = (stats.image || 0) + 1;
+      if (req.headers.authorization !== 'Bearer v^1.1#fake') return send(401, { errors: [{ errorId: 1001 }] });
+      let body = ''; req.on('data', d => { body += d; });
+      req.on('end', () => {
+        let img = ''; try { img = JSON.parse(body).image || ''; } catch {}
+        if (!img || !/^[A-Za-z0-9+/=]+$/.test(img.slice(0, 200))) return send(400, { errors: [{ errorId: 12500, message: 'bad image' }] });
+        const items = Array.from({ length: 14 }, (_, i) => ({ itemId: `img${i}`, title: `Parecido por foto #${i}`, price: { value: (40 + i * 3).toFixed(2), currency: 'USD' }, image: { imageUrl: '' }, itemWebUrl: `https://www.ebay.com/itm/img${i}` }));
+        send(200, { total: 14, itemSummaries: items });
+      });
+      return;
+    }
     if (u.pathname === '/prod/trial/lookup') {
       stats.upc++;
       const code = u.searchParams.get('upc'), h = hash(code);
