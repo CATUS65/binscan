@@ -94,3 +94,38 @@ export async function lookup(code, { clientId = '', clientSecret = '', base, mar
     extra: { ebay: { median: median(prices), count: items.length, total: data.total ?? items.length, min: Math.min(...prices), max: Math.max(...prices) } }
   };
 }
+
+// 3) Image search (for products with only an Amazon X00/LPN sticker, which has no public price):
+//    POST {base}/buy/browse/v1/item_summary/search_by_image?filter=...&limit=50   body: { "image": "<base64 JPEG>" }
+//    Results come ranked by visual similarity: the price is the median of the closest matches.
+export async function byImage(imageB64, { clientId = '', clientSecret = '', base = 'https://api.ebay.com', marketplace = 'EBAY_US', fetch: f = globalThis.fetch.bind(globalThis), top = 12 } = {}) {
+  if (!clientId || !clientSecret) throw new AuthError('eBay: faltan las claves (Client ID y Client Secret)');
+  const o = { clientId, clientSecret, base, fetch: f };
+  async function run(filter) {
+    const url = `${base}/buy/browse/v1/item_summary/search_by_image?filter=${encodeURIComponent(filter)}&limit=50`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = await getToken({ ...o, force: attempt > 0 });
+      const res = await safeFetch(f, url, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-EBAY-C-MARKETPLACE-ID': marketplace, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ image: imageB64 }) });
+      if (res.status === 401 && attempt === 0) continue;
+      let data = null; try { data = await res.json(); } catch {}
+      if (res.status === 429) throw new RateLimitError('eBay: límite de búsquedas por foto', Number(res.headers.get('Retry-After')) * 1000 || 600000);
+      if (res.status === 401 || res.status === 403) throw new AuthError(`eBay búsqueda por foto: acceso denegado (HTTP ${res.status}) ${data && data.errors && data.errors[0] ? data.errors[0].message : ''}`);
+      if (!res.ok || !data) throw new NetworkError(`eBay foto HTTP ${res.status} ${data && data.errors && data.errors[0] ? data.errors[0].message : ''}`);
+      return (data.itemSummaries || []).filter(i => i.price && i.price.currency === 'USD');
+    }
+    return [];
+  }
+  let items = await run('buyingOptions:{FIXED_PRICE},conditionIds:{1000},priceCurrency:USD');
+  let condition = 'new';
+  if (items.length < 3) { items = await run('buyingOptions:{FIXED_PRICE},priceCurrency:USD'); condition = 'any'; }
+  if (!items.length) return { ...notFound(id), source: 'ebay-image' };
+  const close = items.slice(0, top);
+  const prices = close.map(i => Number(i.price.value));
+  const first = close[0];
+  return {
+    status: 'found', price: median(prices), title: first.title || '', brand: '',
+    image: (first.image && first.image.imageUrl) || '', asin: '', url: first.itemWebUrl || '', source: 'ebay-image',
+    extra: { byImage: true, ebay: { median: median(prices), count: close.length, total: items.length, min: Math.min(...prices), max: Math.max(...prices), condition },
+      matches: close.slice(0, 3).map(i => ({ title: i.title || '', price: Number(i.price.value), image: (i.image && i.image.imageUrl) || '', url: i.itemWebUrl || '' })) }
+  };
+}
