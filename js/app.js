@@ -10,7 +10,7 @@ const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '2.6.0';
+const VERSION = '2.7.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -75,9 +75,14 @@ async function scanOnce(source, w, h, opts = {}) {
     confirmed.add(k);
     const c = store.onDetected(f.text, f.format);
     if (c.kind === 'other') continue;
-    if (c.kind === 'amazon' && !sessionStorage.getItem('amzHint')) {
-      sessionStorage.setItem('amzHint', 1);
-      showBanner('Leí una etiqueta de Amazon (X00…/LPN). Esa no tiene precio: girá el producto y apuntá a SU código de barras (atrás o abajo de la caja, a veces debajo de la etiqueta).', 'warn', 9000);
+    if (c.kind === 'amazon') {
+      // The Amazon sticker has no public price: look the product up by its picture (crop around the sticker)
+      const crop = cropAround(source, w, h, f.points);
+      if (crop) store.imageLookup(c.code, crop);
+      if (!sessionStorage.getItem('amzHint')) {
+        sessionStorage.setItem('amzHint', 1);
+        showBanner('Etiqueta de Amazon: busco el precio por la foto del producto. Para más precisión, que el producto se vea entero.', 'warn', 6000);
+      }
     }
     tracks.set(c.code, { pts: f.points, t: now, kind: c.kind, label: c.label });
     // Remember where it was: frame snapshot for new product codes (and for hits still missing a photo).
@@ -101,6 +106,22 @@ async function loop() {
     try { await scanOnce(v, srcW, srcH, { maxSide: store.settings.hiRes ? 3840 : 1920 }); } catch (e) { console.warn(e); }
   }
   setTimeout(loop, Math.max(0, INTERVAL - (performance.now() - t0)));
+}
+
+// JPEG of the product around a sticker: the sticker sits on the product, so take a square ~4 stickers wide.
+function cropAround(source, w, h, pts) {
+  try {
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    const lw = Math.max(...xs) - Math.min(...xs), lh = Math.max(...ys) - Math.min(...ys);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const side = Math.min(Math.max(w, h), Math.max(lw * 4.5, lh * 8, Math.min(w, h) * 0.3));
+    const sw = Math.min(w, side), sh = Math.min(h, side);
+    const sx = Math.max(0, Math.min(w - sw, cx - sw / 2)), sy = Math.max(0, Math.min(h - sh, cy - sh / 2));
+    const k = Math.min(1, 640 / Math.max(sw, sh));
+    const c = document.createElement('canvas'); c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+    c.getContext('2d').drawImage(source, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.82);
+  } catch (e) { console.warn('crop', e); return ''; }
 }
 
 /* ---------- overlay ---------- */
@@ -139,8 +160,8 @@ function draw() {
     const dl = v === 'above' || v === 'below' ? deal(code) : null;
     // Many codes on screen (table photo): short labels, and none for pending / no-price ones
     const txt = dense
-      ? (tr.kind === 'amazon' ? 'Amazon' : v === 'above' || v === 'below' ? money(p) : '')
-      : tr.kind === 'amazon' ? `Etiqueta Amazon · buscá el código del producto` : v === 'pending' ? 'consultando…' : v === 'noprice' ? (title(code) || 'sin precio de mercado') : `${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
+      ? (v === 'amazon' ? 'Amazon' : v === 'above' || v === 'below' ? money(p) : '')
+      : v === 'amazon' ? 'Amazon · sin precio por foto' : v === 'pending' ? (tr.kind === 'amazon' ? 'buscando por foto…' : 'consultando…') : v === 'noprice' ? (title(code) || 'sin precio de mercado') : `${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
     if (!txt) { octx.globalAlpha = 1; continue; }
     octx.font = `700 ${v === 'above' ? 18 : 14}px system-ui,sans-serif`;
     const tw = octx.measureText(txt).width + 12;
@@ -371,18 +392,19 @@ function renderFindings() {
     const x = r.extra || {}, eb = x.ebay || null;
     const price = store.price(s.code);
     const d = deal(s.code);
-    const ebLine = eb ? (eb.count ? `${eb.count} publicaci${eb.count === 1 ? 'ón nueva' : 'ones nuevas'} · ${money(eb.min)}–${money(eb.max)}${eb.count < 3 ? ' · pocos datos' : ''}`
+    const byImg = !!x.byImage;
+    const ebLine = byImg ? (eb.count ? `estimado por foto · ${eb.count} productos parecidos · ${money(eb.min)}–${money(eb.max)}` : 'no encontré productos parecidos: probá con otra foto') : eb ? (eb.count ? `${eb.count} publicaci${eb.count === 1 ? 'ón nueva' : 'ones nuevas'} · ${money(eb.min)}–${money(eb.max)}${eb.count < 3 ? ' · pocos datos' : ''}`
       : `sin publicaciones nuevas${eb.otherMedian != null ? ` · otros estados ${money(eb.otherMedian)} (${eb.otherCount})` : ''}`) : '';
     const sp = rankSpeed(x.rank);
     const rankTxt = x.rank ? `<span class="rk ${sp.cls}">#${Number(x.rank).toLocaleString('es')}${x.category ? ' en ' + esc(x.category) : ''} · ${sp.label}</span>` : '';
     const img = r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<img alt="">';
     const ebayUrl = (r.url && r.url.includes('ebay.com')) ? r.url : `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(s.code)}&LH_BIN=1&LH_ItemCondition=1000`;
     return `${hdr}<li class="${verdict}${s.dismissed ? ' dis' : ''}">${img}
-      <div><div class="lbl">Precio de mercado <small>(reventa, nuevos)</small></div>
-      <div class="p">${verdict === 'pending' ? '…' : money(price)}</div><div class="t">${esc(r.title || 'Sin datos')}</div>
+      <div><div class="lbl">Precio de mercado <small>${byImg ? '(por foto: parece ser…)' : '(reventa, nuevos)'}</small></div>
+      <div class="p">${verdict === 'pending' ? '…' : money(price)}</div><div class="t">${esc(r.title || (s.kind === 'amazon' ? 'Etiqueta de Amazon' : 'Sin datos'))}</div>
       ${ebLine ? `<div class="m">${esc(ebLine)}</div>` : ''}${rankTxt ? `<div class="m">${rankTxt}</div>` : ''}
       <div class="m"><span class="tb">Mesa ${tb}</span>${esc(s.label)} ${esc(s.code)} · ${t}</div></div>
-      <div class="a"><button class="find" data-code="${esc(s.code)}">Buscar</button><a href="${esc(ebayUrl)}" target="_blank" rel="noopener">eBay ↗</a>
+      <div class="a"><button class="find" data-code="${esc(s.code)}">Buscar</button>${s.kind === 'amazon' ? `<button class="refoto" data-code="${esc(s.code)}">📷 Otra foto</button>` : ''}<a href="${esc(ebayUrl)}" target="_blank" rel="noopener">eBay ↗</a>
       <a href="https://www.amazon.com/s?k=${encodeURIComponent(s.code)}" target="_blank" rel="noopener">Amazon ↗</a>
       <button class="x" data-code="${esc(s.code)}">${s.dismissed ? 'Restaurar' : 'Descartar'}</button></div>
       <div class="cmp"><label>Precio en caja/mesa <span class="money sm"><b>$</b><input class="box" data-code="${esc(s.code)}" type="number" inputmode="decimal" min="0" step="0.25" value="${s.boxPrice ?? ''}" placeholder="${esc(store.settings.unitCost || '—')}"></span></label>
@@ -403,12 +425,26 @@ $('list').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.c
 $('list').addEventListener('click', e => {
   const sn = e.target.closest('button.snap');
   if (sn) { const s = store.seen.get(sn.dataset.code); if (s && s.snap) { $('viewImg').src = s.snap; $('viewer').showModal(); } return; }
+  const rf = e.target.closest('button.refoto');
+  if (rf) { refotoCode = rf.dataset.code; $('refotoIn').value = ''; $('refotoIn').click(); return; }
   const fb = e.target.closest('button.find');
   if (fb) { startFinder(fb.dataset.code); return; }
   const b = e.target.closest('button.x');
   if (!b) return;
   const s = store.seen.get(b.dataset.code);
   store.dismiss(b.dataset.code, !(s && s.dismissed));
+});
+// "📷 Otra foto": a closer picture of an Amazon-sticker product for a better price match
+let refotoCode = '';
+$('refotoIn').addEventListener('change', async () => {
+  const file = $('refotoIn').files[0]; if (!file || !refotoCode) return;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    store.imageLookup(refotoCode, c.toDataURL('image/jpeg', 0.85), { force: true });
+  } catch (e) { showBanner('No pude leer esa foto', 'err', 4000); }
 });
 $('showAll').addEventListener('change', renderFindings);
 $('sortBy').value = store.settings.sortBy || 'price';
@@ -439,7 +475,6 @@ $('btnCsv').addEventListener('click', () => {
       verdict === 'above' ? 'sobre_minimo' : verdict === 'below' ? 'bajo_minimo' : verdict, s.dismissed ? 'si' : 'no',
       new Date(s.firstSeen).toLocaleString(), r.url || '', r.source || '']);
   }
-  for (const s of store.seen.values()) if (s.kind === 'amazon') rows.push([s.table || 1, s.code, s.label, '', '', '', '', '', '', '', '', '', '', 'sin_precio_amazon', 'no', new Date(s.firstSeen).toLocaleString(), '', '']);
   const csv = '\ufeff' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));

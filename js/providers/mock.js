@@ -23,3 +23,12 @@ export async function lookup(code, { delayMs = 250 } = {}) {
     extra: { mock: true, ebay: { median: price, count: n, total: n, min: lo, max: hi } }
   };
 }
+
+// Demo answer for a photo search (Amazon-sticker items)
+export async function byImage(code) {
+  await new Promise(r => setTimeout(r, 300));
+  let h = 0; for (const c of String(code)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const price = Math.round((15 + (h % 9000) / 100) * 100) / 100;
+  return { status: 'found', price, title: `Producto parecido (demo) ${String(code).slice(-4)}`, brand: '', image: '', asin: '', url: '', source: 'mock-image',
+    extra: { byImage: true, ebay: { median: price, count: 12, total: 40, min: Math.round(price * 0.6), max: Math.round(price * 1.5), condition: 'new' } } };
+}

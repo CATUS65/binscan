@@ -147,7 +147,8 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
   const table = () => store.settings.table || 1;
   function describe(code, { withTable = false } = {}) {
     const p = store.price(code), d = deal(code), s = store.seen.get(code);
-    let t = `${shortName(code)}${withTable && s ? `, en la mesa ${s.table || 1}` : ''}: en el mercado de reventa vale unos ${usd(p)}`;
+    const rr = store.codes.get(code), byImg = rr && rr.result && rr.result.extra && rr.result.extra.byImage;
+    let t = `${byImg ? 'Por la foto, parece ' : ''}${shortName(code)}${withTable && s ? `, en la mesa ${s.table || 1}` : ''}: en el mercado de reventa vale unos ${usd(p)}`;
     if (d) t += d.ok ? ` y te dejaría unos ${usd(d.net)} de ganancia` : `, pero con lo que cuesta acá no es buena oferta`;
     return t;
   }
