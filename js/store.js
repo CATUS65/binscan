@@ -58,7 +58,10 @@ export class Store extends EventTarget {
 
   async load() {
     try {
-      for (const r of await db.allCodes()) this.codes.set(r.code, r);
+      for (const r of await db.allCodes()) {
+        if (r.result && r.result.extra && r.result.extra.byImage) continue; // old photo-similarity guesses: dropped
+        this.codes.set(r.code, r);
+      }
       for (const s of await db.sessionSightings(this.settings.session)) {
         this.seen.set(s.code, s);
         if (s.alerted) this.alerted.add(s.code);
@@ -129,7 +132,9 @@ export class Store extends EventTarget {
     if (kind === 'amazon' || (this.seen.get(code) || {}).kind === 'amazon') {
       // Amazon sticker: priced from a photo of the product (eBay image search)
       if (this.imaging.has(code)) return 'pending';
-      if (!(r && r.result && r.result.extra && r.result.extra.byImage && r.result.price != null)) return 'amazon';
+      // Photo-similarity prices proved unreliable (ornament -> motorbike part): never shown. Only a price
+      // found from the product name printed on the sticker (byLabel) counts.
+      if (!(r && r.result && r.result.extra && r.result.extra.byLabel && r.result.price != null)) return 'amazon';
     }
     if (!r || r.status === 'queued' || r.status === 'pending' || r.status === 'error') return 'pending';
     const p = r.status === 'notfound' ? null : this.price(code);

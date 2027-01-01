@@ -10,7 +10,7 @@ const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '2.7.0';
+const VERSION = '2.7.1';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -76,12 +76,9 @@ async function scanOnce(source, w, h, opts = {}) {
     const c = store.onDetected(f.text, f.format);
     if (c.kind === 'other') continue;
     if (c.kind === 'amazon') {
-      // The Amazon sticker has no public price: look the product up by its picture (crop around the sticker)
-      const crop = cropAround(source, w, h, f.points);
-      if (crop) store.imageLookup(c.code, crop);
       if (!sessionStorage.getItem('amzHint')) {
         sessionStorage.setItem('amzHint', 1);
-        showBanner('Etiqueta de Amazon: busco el precio por la foto del producto. Para más precisión, que el producto se vea entero.', 'warn', 6000);
+        showBanner('Etiqueta de Amazon (X00…): ese código no tiene precio público. Si el producto tiene su propio código de barras, apuntá a ese.', 'warn', 7000);
       }
     }
     tracks.set(c.code, { pts: f.points, t: now, kind: c.kind, label: c.label });
@@ -161,7 +158,7 @@ function draw() {
     // Many codes on screen (table photo): short labels, and none for pending / no-price ones
     const txt = dense
       ? (v === 'amazon' ? 'Amazon' : v === 'above' || v === 'below' ? money(p) : '')
-      : v === 'amazon' ? 'Amazon · sin precio por foto' : v === 'pending' ? (tr.kind === 'amazon' ? 'buscando por foto…' : 'consultando…') : v === 'noprice' ? (title(code) || 'sin precio de mercado') : `${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
+      : v === 'amazon' ? 'Etiqueta Amazon · sin precio' : v === 'pending' ? (tr.kind === 'amazon' ? 'buscando por foto…' : 'consultando…') : v === 'noprice' ? (title(code) || 'sin precio de mercado') : `${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
     if (!txt) { octx.globalAlpha = 1; continue; }
     octx.font = `700 ${v === 'above' ? 18 : 14}px system-ui,sans-serif`;
     const tw = octx.measureText(txt).width + 12;
@@ -404,7 +401,7 @@ function renderFindings() {
       <div class="p">${verdict === 'pending' ? '…' : money(price)}</div><div class="t">${esc(r.title || (s.kind === 'amazon' ? 'Etiqueta de Amazon' : 'Sin datos'))}</div>
       ${ebLine ? `<div class="m">${esc(ebLine)}</div>` : ''}${rankTxt ? `<div class="m">${rankTxt}</div>` : ''}
       <div class="m"><span class="tb">Mesa ${tb}</span>${esc(s.label)} ${esc(s.code)} · ${t}</div></div>
-      <div class="a"><button class="find" data-code="${esc(s.code)}">Buscar</button>${s.kind === 'amazon' ? `<button class="refoto" data-code="${esc(s.code)}">📷 Otra foto</button>` : ''}<a href="${esc(ebayUrl)}" target="_blank" rel="noopener">eBay ↗</a>
+      <div class="a"><button class="find" data-code="${esc(s.code)}">Buscar</button><a href="${esc(ebayUrl)}" target="_blank" rel="noopener">eBay ↗</a>
       <a href="https://www.amazon.com/s?k=${encodeURIComponent(s.code)}" target="_blank" rel="noopener">Amazon ↗</a>
       <button class="x" data-code="${esc(s.code)}">${s.dismissed ? 'Restaurar' : 'Descartar'}</button></div>
       <div class="cmp"><label>Precio en caja/mesa <span class="money sm"><b>$</b><input class="box" data-code="${esc(s.code)}" type="number" inputmode="decimal" min="0" step="0.25" value="${s.boxPrice ?? ''}" placeholder="${esc(store.settings.unitCost || '—')}"></span></label>
