@@ -148,7 +148,8 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
   function describe(code, { withTable = false } = {}) {
     const p = store.price(code), d = deal(code), s = store.seen.get(code);
     const rr = store.codes.get(code), byImg = rr && rr.result && rr.result.extra && rr.result.extra.byPhoto;
-    let t = `${byImg ? 'Por la foto, parece ' : ''}${shortName(code)}${withTable && s ? `, en la mesa ${s.table || 1}` : ''}: en el mercado de reventa vale unos ${usd(p)}`;
+    const byLbl = rr && rr.result && rr.result.extra && rr.result.extra.byLabel;
+    let t = `${byImg ? 'Por la foto, parece ' : byLbl ? 'La etiqueta dice ' : ''}${shortName(code)}${withTable && s ? `, en la mesa ${s.table || 1}` : ''}: en el mercado de reventa vale unos ${usd(p)}`;
     if (d) t += d.ok ? ` y te dejaría unos ${usd(d.net)} de ganancia` : `, pero con lo que cuesta acá no es buena oferta`;
     return t;
   }
