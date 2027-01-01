@@ -4,13 +4,14 @@ import { createDetector } from './detector/index.js';
 import { providers, rankSpeed } from './providers/index.js';
 import * as loc from './locator.js';
 import { createAssistant } from './assistant.js';
+import { stickerCrop, readSticker, warmUp as warmUpOcr } from './labelocr.js';
 
 const $ = id => document.getElementById(id);
 const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '2.8.0';
+const VERSION = '2.9.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -75,12 +76,7 @@ async function scanOnce(source, w, h, opts = {}) {
     confirmed.add(k);
     const c = store.onDetected(f.text, f.format);
     if (c.kind === 'other') continue;
-    if (c.kind === 'amazon') {
-      if (!sessionStorage.getItem('amzHint')) {
-        sessionStorage.setItem('amzHint', 1);
-        showBanner('Etiqueta de Amazon (X00…): ese código no tiene precio público. Si el producto tiene su propio código de barras, apuntá a ese.', 'warn', 7000);
-      }
-    }
+    if (c.kind === 'amazon') queueSticker(c.code, source, f.points, now);
     tracks.set(c.code, { pts: f.points, t: now, kind: c.kind, label: c.label });
     // Remember where it was: frame snapshot for new product codes (and for hits still missing a photo).
     if (c.kind === 'product') {
@@ -105,8 +101,65 @@ async function loop() {
   setTimeout(loop, Math.max(0, INTERVAL - (performance.now() - t0)));
 }
 
+/* ---------- Amazon stickers: read the product name printed on them ---------- */
+// X00/LPN codes have no public price, but the sticker prints the product title: OCR it (on the phone), then
+// the price comes from that name. One sticker at a time; a few tries per code as the camera moves.
+const stickers = new Map(); // code -> { tries, last, busy, small, failed }
+window.__binscan.stickers = stickers;
+const ocrQueue = [];
+let ocrBusy = false;
+function queueSticker(code, source, points, now) {
+  if (store.labelInfo(code)) return;
+  const st = stickers.get(code) || { tries: 0, last: -1e9, busy: false, small: false, failed: false };
+  stickers.set(code, st);
+  if (st.busy || st.tries >= 4 || now - st.last < 1200) return;
+  st.last = now;
+  const crop = stickerCrop(source, points);
+  if (!crop) return;
+  // the decoder can report a barcode read right-to-left: keep the 180° turned view as a second try
+  const flip = stickerCrop(source, [points[2], points[3], points[0], points[1]]);
+  const alt = stickerCrop(source, points, { scale: 0.7 }); // second look at another size when unsure
+  st.small = crop.barcodePx < 110; // text on the sticker too small to read from here
+  if (st.small && !still) return;   // live: wait until she gets closer (a photo is tried anyway)
+  st.busy = true; st.tries++;
+  ocrQueue.push({ code, crops: [crop, flip, alt], st });
+  if (!sessionStorage.getItem('amzHint')) {
+    sessionStorage.setItem('amzHint', 1);
+    showBanner('Etiqueta de Amazon: leo el nombre del producto impreso en la etiqueta y busco su precio. Si no lo leo, acercate un poco.', 'warn', 7000);
+  }
+  pumpOcr();
+}
+async function pumpOcr() {
+  if (ocrBusy) return;
+  ocrBusy = true;
+  while (ocrQueue.length) {
+    const { code, crops, st } = ocrQueue.shift();
+    try {
+      let r = await readSticker(crops[0], code);
+      if (!r.title && crops[1]) r = await readSticker(crops[1], code);
+      if (crops[2] && (!r.title || r.confidence < 85)) { const r2 = await readSticker(crops[2], code); if (r2.title && r2.confidence > (r.title ? r.confidence : 0)) r = r2; }
+      perf.ocr = { code, title: r.title, confidence: r.confidence, raw: r.raw.slice(0, 200) };
+      st.raw = r.raw.slice(0, 300); st.conf = r.confidence;
+      if (r.title) { st.busy = false; await store.labelPrice(code, r.title, r.confidence); continue; }
+    } catch (e) { console.warn('ocr', e); perf.ocrError = e.message; }
+    st.busy = false;
+    if (window.__ocrDebug) st.cropUrl = crops.map(c => c.canvas.toDataURL('image/png'));
+    if (st.tries >= 4 || still) st.failed = true;
+    store.emit({ code });
+  }
+  ocrBusy = false;
+}
+
 /* ---------- overlay ---------- */
 const title = code => { const r = store.codes.get(code); const t = r && r.result && r.result.title; return t ? (t.length > 34 ? t.slice(0, 33) + '…' : t) : ''; };
+function amazonTxt(code) {
+  const li = store.labelInfo(code), st = stickers.get(code);
+  if (li) return `«${li.labelText.slice(0, 28)}» · sin precio`;
+  if (st && st.busy) return 'Amazon · leyendo etiqueta…';
+  if (st && st.small && !st.failed) return 'Amazon · acercate para leer';
+  if (st && st.failed) return 'Amazon · no pude leer la etiqueta';
+  return 'Etiqueta Amazon';
+}
 const COLORS = { above: '#19e07a', below: '#ff4d4d', pending: '#b9c2bd', noprice: '#6b7570', amazon: '#ffb020' };
 function mapPt(p) {
   const cw = overlay.clientWidth, ch = overlay.clientHeight;
@@ -142,7 +195,7 @@ function draw() {
     // Many codes on screen (table photo): short labels, and none for pending / no-price ones
     const txt = dense
       ? (v === 'amazon' ? 'Amazon' : v === 'above' || v === 'below' ? money(p) : '')
-      : v === 'amazon' ? 'Etiqueta Amazon · sin precio' : v === 'pending' ? (tr.kind === 'amazon' ? 'buscando por foto…' : 'consultando…') : v === 'noprice' ? (title(code) || 'sin precio de mercado') : `${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
+      : v === 'amazon' ? amazonTxt(code) : v === 'pending' ? (tr.kind === 'amazon' ? 'buscando por foto…' : 'consultando…') : v === 'noprice' ? (title(code) || 'sin precio de mercado') : `${money(p)}${dl ? ` · ${signed(dl.net)}` : ''}`;
     if (!txt) { octx.globalAlpha = 1; continue; }
     octx.font = `700 ${v === 'above' ? 18 : 14}px system-ui,sans-serif`;
     const tw = octx.measureText(txt).width + 12;
@@ -399,7 +452,7 @@ function renderFindings() {
     const x = r.extra || {}, eb = x.ebay || null;
     const price = store.price(s.code);
     const d = deal(s.code);
-    const byImg = !!x.byPhoto;
+    const byImg = !!x.byPhoto, byLbl = !!x.byLabel;
     const ebLine = eb ? (eb.count ? `${eb.count} publicaci${eb.count === 1 ? 'ón nueva' : 'ones nuevas'} · ${money(eb.min)}–${money(eb.max)}${eb.count < 3 ? ' · pocos datos' : ''}`
       : `sin publicaciones nuevas${eb.otherMedian != null ? ` · otros estados ${money(eb.otherMedian)} (${eb.otherCount})` : ''}`) : '';
     const sp = rankSpeed(x.rank);
@@ -407,8 +460,8 @@ function renderFindings() {
     const img = r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<img alt="">';
     const ebayUrl = (r.url && r.url.includes('ebay.com')) ? r.url : `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(s.code)}&LH_BIN=1&LH_ItemCondition=1000`;
     return `${hdr}<li class="${verdict}${s.dismissed ? ' dis' : ''}">${img}
-      <div><div class="lbl">Precio de mercado <small>${byImg ? '(identificado por foto)' : '(reventa, nuevos)'}</small></div>
-      <div class="p">${verdict === 'pending' ? '…' : money(price)}</div><div class="t">${esc(r.title || (s.kind === 'amazon' ? 'Etiqueta de Amazon' : 'Sin datos'))}</div>
+      <div><div class="lbl">Precio de mercado <small>${byImg ? '(identificado por foto)' : byLbl ? '(por el nombre de la etiqueta)' : '(reventa, nuevos)'}</small></div>
+      <div class="p">${verdict === 'pending' ? '…' : money(price)}</div><div class="t">${byLbl ? `Leí en la etiqueta: «${esc(x.labelText)}»` : esc(r.title || (s.kind === 'amazon' ? 'Etiqueta de Amazon (no pude leer el nombre)' : 'Sin datos'))}</div>
       ${ebLine ? `<div class="m">${esc(ebLine)}</div>` : ''}${rankTxt ? `<div class="m">${rankTxt}</div>` : ''}
       <div class="m"><span class="tb">Mesa ${tb}</span>${esc(s.label)} ${esc(s.code)} · ${t}</div></div>
       <div class="a">${s.kind === 'photo' ? '' : `<button class="find" data-code="${esc(s.code)}">Buscar</button>`}<a href="${esc(ebayUrl)}" target="_blank" rel="noopener">eBay ↗</a>

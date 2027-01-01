@@ -104,7 +104,7 @@ export class Store extends EventTarget {
       if (c.kind === 'product') this.ensureLookup(c.code, true);
       this.emit({ newCode: c.code });
     }
-    if (c.kind === 'product') this.maybeAlert(c.code);
+    if (c.kind === 'product' || c.kind === 'amazon') this.maybeAlert(c.code);
     return c;
   }
 
@@ -172,6 +172,22 @@ export class Store extends EventTarget {
   async priceByName(q) {
     return this.settings.provider === 'mock' ? providers.mock.byName(q) : this.api(`/api/search?q=${encodeURIComponent(q)}`);
   }
+  // ---- Amazon sticker: the product name printed on it (read on the phone) -> market price by that name ----
+  labelInfo(code) { const r = this.codes.get(code); return r && r.result && r.result.extra && r.result.extra.byLabel ? r.result.extra : null; }
+  async labelPrice(code, title, confidence = 0) {
+    if (this.imaging.has(code) || this.labelInfo(code)) return;
+    this.imaging.add(code); this.emit({ code });
+    let result = null;
+    try { result = await this.priceByName(title); } catch (e) { this.lastError = `Precio por nombre: ${e.message}`; }
+    const found = !!(result && result.status === 'found' && result.price != null);
+    const r = { code, status: found ? 'done' : 'notfound', provider: this.settings.provider, lookedUpAt: Date.now(),
+      result: { ...(result || { status: 'notfound' }), title, extra: { ...((result && result.extra) || {}), byLabel: true, labelText: title, confidence } } };
+    this.codes.set(code, r); db.putCode(r).catch(() => {});
+    this.imaging.delete(code);
+    this.emit({ code });
+    this.maybeAlert(code);
+  }
+
   addPhotoFinding({ title, result, snap }) {
     const code = `FOTO-${Date.now().toString(36).toUpperCase()}`;
     const s = { session: this.settings.session, code, kind: 'photo', label: 'Foto', table: this.settings.table || 1, firstSeen: Date.now(), dismissed: false, alerted: true, snap };

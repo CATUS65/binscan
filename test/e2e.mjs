@@ -205,6 +205,36 @@ try {
     await browser.close();
   }
 
+  /* ---------- F) Amazon stickers: read the product name printed on them, price by that name ---------- */
+  {
+    if (!fs.existsSync(OUT + 'labels.json')) (await import('node:child_process')).execFileSync('node', ['test/make-labels.mjs'], { cwd: ROOT, stdio: 'inherit' });
+    const lab = JSON.parse(fs.readFileSync(OUT + 'labels.json', 'utf8')).find(x => x.name === 'mid');
+    const browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2 });
+    page.on('pageerror', e => { console.log('pageerror', e.message); failures++; });
+    await page.addInitScript(base => localStorage.setItem('binscan.settings', JSON.stringify({ minPrice: 20, unitCost: '6', proxyUrl: base })), BASE);
+    await page.goto(BASE + '/');
+    await page.waitForFunction(() => window.__binscan.store.settings.provider !== 'auto', null, { timeout: 10000 });
+    const h0 = await (await fetch(BASE + '/api/health')).json();
+    await page.setInputFiles('#fileTest', OUT + lab.file);
+    await page.waitForFunction(() => (window.__binscan.perf.photoSeq || 0) > 0, null, { timeout: 60000 });
+    await page.waitForFunction(() => { const s = [...window.__binscan.stickers.values()]; return s.length >= 6 && s.every(x => !x.busy) && !window.__binscan.store.imaging.size; }, null, { timeout: 120000 }).catch(() => {});
+    const got = await page.evaluate(() => { const st = window.__binscan.store; return [...st.seen.values()].filter(s => s.kind === 'amazon').map(s => ({ code: s.code, li: st.labelInfo(s.code), price: st.price(s.code) })); });
+    let ok = 0;
+    for (const l of lab.labels) {
+      const o = got.find(x => x.code === l.code), txt = (o && o.li ? o.li.labelText : '').toLowerCase().split(/\s+/);
+      const words = l.title.toLowerCase().split(' ');
+      if (o && o.price != null && words.filter(w => txt.includes(w)).length / words.length >= 0.6) ok++;
+    }
+    check(ok >= 5, `Amazon stickers: product name read and priced for ${ok}/${lab.labels.length} (e.g. "${(got.find(g => g.li) || { li: {} }).li.labelText}")`);
+    const h1 = await (await fetch(BASE + '/api/health')).json();
+    check((h1.stats.names || 0) - (h0.stats.names || 0) >= 5, `prices looked up by the name on the sticker: ${(h1.stats.names || 0) - (h0.stats.names || 0)} name searches`);
+    await page.click('#tabs button[data-view=findView]'); await page.check('#showAll'); await sleep(300);
+    check(/Leí en la etiqueta: «/.test(await page.textContent('#list')), 'Hallazgos shows what was read: "Leí en la etiqueta: «…»"');
+    await page.screenshot({ path: OUT + 'shot-labels.png' });
+    await browser.close();
+  }
+
   /* ---------- D) real Keepa API from the browser (CORS + key error handling) ---------- */
   if (false) { // Keepa is no longer in the UI (kept as a module for a future Amazon source)
     const browser = await chromium.launch();
