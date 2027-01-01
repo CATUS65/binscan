@@ -10,7 +10,7 @@ const store = new Store();
 const cam = new Camera($('video'));
 const overlay = $('overlay');
 const octx = overlay.getContext('2d');
-const VERSION = '2.7.1';
+const VERSION = '2.8.0';
 
 let detector = null, scanning = false, srcW = 0, srcH = 0, still = null, fit = 'cover';
 const tracks = new Map(); // code -> {pts, t, kind, label}
@@ -103,22 +103,6 @@ async function loop() {
     try { await scanOnce(v, srcW, srcH, { maxSide: store.settings.hiRes ? 3840 : 1920 }); } catch (e) { console.warn(e); }
   }
   setTimeout(loop, Math.max(0, INTERVAL - (performance.now() - t0)));
-}
-
-// JPEG of the product around a sticker: the sticker sits on the product, so take a square ~4 stickers wide.
-function cropAround(source, w, h, pts) {
-  try {
-    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
-    const lw = Math.max(...xs) - Math.min(...xs), lh = Math.max(...ys) - Math.min(...ys);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-    const side = Math.min(Math.max(w, h), Math.max(lw * 4.5, lh * 8, Math.min(w, h) * 0.3));
-    const sw = Math.min(w, side), sh = Math.min(h, side);
-    const sx = Math.max(0, Math.min(w - sw, cx - sw / 2)), sy = Math.max(0, Math.min(h - sh, cy - sh / 2));
-    const k = Math.min(1, 640 / Math.max(sw, sh));
-    const c = document.createElement('canvas'); c.width = Math.round(sw * k); c.height = Math.round(sh * k);
-    c.getContext('2d').drawImage(source, sx, sy, sw, sh, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.82);
-  } catch (e) { console.warn('crop', e); return ''; }
 }
 
 /* ---------- overlay ---------- */
@@ -312,8 +296,8 @@ async function detectTiled(bmp, onProgress) {
   const W = bmp.width, H = bmp.height, T = 2048, OV = 640, step = T - OV;
   const tiles = [];
   for (let y = 0; ; y += step) { for (let x = 0; ; x += step) { tiles.push([x, y, Math.min(T, W - x), Math.min(T, H - y)]); if (x + T >= W) break; } if (y + T >= H) break; }
-  const out = new Map();
-  const add = r => { const k = r.text; const prev = out.get(k); if (!prev) out.set(k, r); };
+  const out = new Map(), reads = new Map();
+  const add = r => { const k = r.text; reads.set(k, (reads.get(k) || 0) + 1); if (!out.has(k)) out.set(k, r); };
   // one downscaled pass for big codes, then the tiles at full resolution for the small/far ones
   (await detector.detect(bmp, W, H, { maxSide: 2048 })).forEach(add);
   for (let i = 0; i < tiles.length; i++) {
@@ -325,7 +309,33 @@ async function detectTiled(bmp, onProgress) {
     tile.close && tile.close();
     for (const r of res) add({ ...r, points: r.points.map(p => ({ x: p.x + x, y: p.y + y })) });
   }
-  return [...out.values()];
+  // A photo gives one look at each code, and a smudged barcode can decode as a DIFFERENT valid code (a real,
+  // unrelated product). Codes read only once are re-read from a crop around them, at two sizes; a misread
+  // rarely repeats, so only codes that read the same again are kept.
+  const keep = [];
+  for (const [k, r] of out) {
+    if (reads.get(k) >= 2) { keep.push(r); continue; }
+    if (await confirmRead(bmp, r)) keep.push(r);
+    else perf.dropped = (perf.dropped || 0) + 1;
+  }
+  return keep;
+}
+async function confirmRead(bmp, r) {
+  const xs = r.points.map(p => p.x), ys = r.points.map(p => p.y);
+  const bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys);
+  const pad = Math.max(48, 0.4 * Math.max(bw, bh));
+  const x = Math.max(0, Math.floor(Math.min(...xs) - pad)), y = Math.max(0, Math.floor(Math.min(...ys) - pad));
+  const w = Math.min(bmp.width - x, Math.ceil(bw + 2 * pad)), h = Math.min(bmp.height - y, Math.ceil(bh + 2 * pad));
+  if (w < 16 || h < 16) return false;
+  try {
+    const crop = await createImageBitmap(bmp, x, y, w, h);
+    for (const maxSide of [Math.max(w, h), Math.round(Math.max(w, h) * 0.75)]) {
+      const res = await detector.detect(crop, w, h, { maxSide });
+      if (res.some(q => q.text === r.text)) { crop.close && crop.close(); return true; }
+    }
+    crop.close && crop.close();
+  } catch (e) { console.warn('confirm', e); }
+  return false;
 }
 async function analyzePhoto(file) {
   if (!file) return;
@@ -389,19 +399,19 @@ function renderFindings() {
     const x = r.extra || {}, eb = x.ebay || null;
     const price = store.price(s.code);
     const d = deal(s.code);
-    const byImg = !!x.byImage;
-    const ebLine = byImg ? (eb.count ? `estimado por foto · ${eb.count} productos parecidos · ${money(eb.min)}–${money(eb.max)}` : 'no encontré productos parecidos: probá con otra foto') : eb ? (eb.count ? `${eb.count} publicaci${eb.count === 1 ? 'ón nueva' : 'ones nuevas'} · ${money(eb.min)}–${money(eb.max)}${eb.count < 3 ? ' · pocos datos' : ''}`
+    const byImg = !!x.byPhoto;
+    const ebLine = eb ? (eb.count ? `${eb.count} publicaci${eb.count === 1 ? 'ón nueva' : 'ones nuevas'} · ${money(eb.min)}–${money(eb.max)}${eb.count < 3 ? ' · pocos datos' : ''}`
       : `sin publicaciones nuevas${eb.otherMedian != null ? ` · otros estados ${money(eb.otherMedian)} (${eb.otherCount})` : ''}`) : '';
     const sp = rankSpeed(x.rank);
     const rankTxt = x.rank ? `<span class="rk ${sp.cls}">#${Number(x.rank).toLocaleString('es')}${x.category ? ' en ' + esc(x.category) : ''} · ${sp.label}</span>` : '';
     const img = r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<img alt="">';
     const ebayUrl = (r.url && r.url.includes('ebay.com')) ? r.url : `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(s.code)}&LH_BIN=1&LH_ItemCondition=1000`;
     return `${hdr}<li class="${verdict}${s.dismissed ? ' dis' : ''}">${img}
-      <div><div class="lbl">Precio de mercado <small>${byImg ? '(por foto: parece ser…)' : '(reventa, nuevos)'}</small></div>
+      <div><div class="lbl">Precio de mercado <small>${byImg ? '(identificado por foto)' : '(reventa, nuevos)'}</small></div>
       <div class="p">${verdict === 'pending' ? '…' : money(price)}</div><div class="t">${esc(r.title || (s.kind === 'amazon' ? 'Etiqueta de Amazon' : 'Sin datos'))}</div>
       ${ebLine ? `<div class="m">${esc(ebLine)}</div>` : ''}${rankTxt ? `<div class="m">${rankTxt}</div>` : ''}
       <div class="m"><span class="tb">Mesa ${tb}</span>${esc(s.label)} ${esc(s.code)} · ${t}</div></div>
-      <div class="a"><button class="find" data-code="${esc(s.code)}">Buscar</button><a href="${esc(ebayUrl)}" target="_blank" rel="noopener">eBay ↗</a>
+      <div class="a">${s.kind === 'photo' ? '' : `<button class="find" data-code="${esc(s.code)}">Buscar</button>`}<a href="${esc(ebayUrl)}" target="_blank" rel="noopener">eBay ↗</a>
       <a href="https://www.amazon.com/s?k=${encodeURIComponent(s.code)}" target="_blank" rel="noopener">Amazon ↗</a>
       <button class="x" data-code="${esc(s.code)}">${s.dismissed ? 'Restaurar' : 'Descartar'}</button></div>
       <div class="cmp"><label>Precio en caja/mesa <span class="money sm"><b>$</b><input class="box" data-code="${esc(s.code)}" type="number" inputmode="decimal" min="0" step="0.25" value="${s.boxPrice ?? ''}" placeholder="${esc(store.settings.unitCost || '—')}"></span></label>
@@ -422,8 +432,6 @@ $('list').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.c
 $('list').addEventListener('click', e => {
   const sn = e.target.closest('button.snap');
   if (sn) { const s = store.seen.get(sn.dataset.code); if (s && s.snap) { $('viewImg').src = s.snap; $('viewer').showModal(); } return; }
-  const rf = e.target.closest('button.refoto');
-  if (rf) { refotoCode = rf.dataset.code; $('refotoIn').value = ''; $('refotoIn').click(); return; }
   const fb = e.target.closest('button.find');
   if (fb) { startFinder(fb.dataset.code); return; }
   const b = e.target.closest('button.x');
@@ -431,18 +439,47 @@ $('list').addEventListener('click', e => {
   const s = store.seen.get(b.dataset.code);
   store.dismiss(b.dataset.code, !(s && s.dismissed));
 });
-// "📷 Otra foto": a closer picture of an Amazon-sticker product for a better price match
-let refotoCode = '';
-$('refotoIn').addEventListener('change', async () => {
-  const file = $('refotoIn').files[0]; if (!file || !refotoCode) return;
-  try {
-    const bmp = await createImageBitmap(file);
-    const k = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
-    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    store.imageLookup(refotoCode, c.toDataURL('image/jpeg', 0.85), { force: true });
-  } catch (e) { showBanner('No pude leer esa foto', 'err', 4000); }
+// "¿Qué es esto?": loose product without box or barcode -> photo -> similar listings -> she picks -> price by name
+async function photoToJpeg(file, max = 800) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close && bmp.close();
+  return c.toDataURL('image/jpeg', 0.85);
+}
+let whatSnap = '';
+$('whatIn').addEventListener('change', async () => {
+  const file = $('whatIn').files[0]; $('whatIn').value = '';
+  if (!file) return;
+  const dlg = $('whatDlg');
+  $('whatList').innerHTML = ''; $('whatResult').hidden = true; $('whatClose').hidden = true; $('whatNone').hidden = false; $('whatNone').textContent = 'Ninguno es';
+  $('whatMsg').textContent = 'Buscando productos parecidos…';
+  try { whatSnap = await photoToJpeg(file); } catch { showBanner('No pude leer esa foto', 'err', 4000); return; }
+  $('whatImg').src = whatSnap;
+  dlg.showModal();
+  let matches = [];
+  try { matches = await store.identifyByPhoto(whatSnap); } catch (e) { $('whatMsg').textContent = `No pude buscar: ${e.message}`; return; }
+  if (!matches.length) { $('whatMsg').textContent = 'No encontré nada parecido. Probá con otra foto: el producto solo, de frente y con buena luz.'; $('whatNone').textContent = 'Cerrar'; return; }
+  $('whatMsg').textContent = 'Por la foto no es exacto: tocá el que sea igual al tuyo.';
+  $('whatList').innerHTML = matches.map((m, i) => `<li><button type="button" data-i="${i}"><img src="${esc(m.image || '')}" alt="" referrerpolicy="no-referrer"><div><div class="tt">${esc(m.title)}</div><div class="pp">${money(m.price)}</div></div></button></li>`).join('');
+  $('whatList').onclick = async e => {
+    const b = e.target.closest('button[data-i]'); if (!b) return;
+    const m = matches[Number(b.dataset.i)];
+    $('whatList').innerHTML = ''; $('whatNone').hidden = true;
+    $('whatMsg').textContent = `Buscando el precio de mercado de «${m.title}»…`;
+    let result = null;
+    try { result = await store.priceByName(m.title); } catch (err) { console.warn(err); }
+    if (!result || result.status !== 'found') result = { status: 'found', price: m.price, image: m.image, url: m.url, extra: { ebay: { median: m.price, count: 1, min: m.price, max: m.price } } };
+    const code = store.addPhotoFinding({ title: m.title, result: { ...result, image: m.image || result.image }, snap: whatSnap });
+    const eb = (result.extra && result.extra.ebay) || {};
+    $('whatMsg').textContent = m.title;
+    $('whatResult').innerHTML = `Precio de mercado aprox.<b>${money(store.price(code))}</b><small>${eb.count > 1 ? `${eb.count} publicaciones nuevas parecidas · ${money(eb.min)}–${money(eb.max)}` : 'precio de esa publicación'} · guardado en Hallazgos</small>`;
+    $('whatResult').hidden = false; $('whatClose').hidden = false;
+    assistant.announce(code);
+  };
 });
+$('whatNone').addEventListener('click', () => $('whatDlg').close());
+$('whatClose').addEventListener('click', () => $('whatDlg').close());
 $('showAll').addEventListener('change', renderFindings);
 $('sortBy').value = store.settings.sortBy || 'price';
 $('sortBy').addEventListener('change', e => { store.saveSettings({ sortBy: e.target.value }); renderFindings(); });

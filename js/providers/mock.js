@@ -30,5 +30,12 @@ export async function byImage(code) {
   let h = 0; for (const c of String(code)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   const price = Math.round((15 + (h % 9000) / 100) * 100) / 100;
   return { status: 'found', price, title: `Producto parecido (demo) ${String(code).slice(-4)}`, brand: '', image: '', asin: '', url: '', source: 'mock-image',
-    extra: { byImage: true, ebay: { median: price, count: 12, total: 40, min: Math.round(price * 0.6), max: Math.round(price * 1.5), condition: 'new' } } };
+    extra: { byImage: true, ebay: { median: price, count: 12, total: 40, min: Math.round(price * 0.6), max: Math.round(price * 1.5), condition: 'new' },
+      matches: ['Adorno navideño esfera de vidrio (demo)', 'Set de 6 bolas para árbol (demo)', 'Figura decorativa (demo)', 'Lámpara de mesa (demo)'].map((t, i) => ({ title: t, price: Math.round(price * (1 - i * 0.15)), image: '', url: '' })) } };
+}
+export async function byName(q) {
+  await new Promise(r => setTimeout(r, 200));
+  let h = 0; for (const c of String(q)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const price = Math.round((12 + (h % 6000) / 100) * 100) / 100;
+  return { status: 'found', price, title: q, image: '', url: '', source: 'mock-name', extra: { byName: true, query: q, ebay: { median: price, count: 20, total: 60, min: Math.round(price * 0.7), max: Math.round(price * 1.4), condition: 'new' } } };
 }
