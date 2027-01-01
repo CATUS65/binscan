@@ -37,6 +37,7 @@
     <div id="camCtl">
       <button id="btnTorch" class="icon round" aria-label="Linterna" hidden><svg viewBox="0 0 24 24"><path d="M7 2h10v3l-3 5v12h-4V10L7 5z"/></svg></button>
       <label id="btnPhoto" class="icon round" aria-label="Foto de mesa" title="Foto de mesa"><svg viewBox="0 0 24 24"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3zm3 4.5a5 5 0 1 1 0 10 5 5 0 0 1 0-10m0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6"/></svg><input id="photoIn" type="file" accept="image/*" hidden></label>
+      <label id="btnWhat" class="round" aria-label="¿Qué es esto? Identificar un producto suelto por foto" title="¿Qué es esto?"><span>🔎</span><small>¿Qué es?</small><input id="whatIn" type="file" accept="image/*" capture="environment" hidden></label>
       <button id="btnLive" class="primary" hidden>Volver a la cámara</button>
       <div id="zoomBox" hidden><input id="zoom" type="range" min="1" max="4" step="0.1" value="1" aria-label="Zoom"><span id="zoomVal">1×</span></div>
       <span id="fps"></span>
@@ -83,7 +84,12 @@
   </div>
 </div>
 
-<input type="file" id="refotoIn" accept="image/*" capture="environment" hidden>
+<dialog id="whatDlg">
+  <div class="whatHead"><img id="whatImg" alt="Tu foto"><div><b>¿Qué es esto?</b><p id="whatMsg" class="small"></p></div></div>
+  <ul id="whatList"></ul>
+  <div id="whatResult" hidden></div>
+  <div class="row"><button type="button" id="whatNone" class="ghost">Ninguno es</button><button type="button" id="whatClose" class="primary" hidden>Listo</button></div>
+</dialog>
 <dialog id="asstPanel">
   <div class="asstHead"><span id="asstAvatar" class="avatar">L</span><b id="asstTitle">Luna</b><button type="button" id="asstMode" class="ghost sm">🔊 Hablando</button><button type="button" id="asstClose" class="ghost sm" aria-label="Cerrar">✕</button></div>
   <div id="asstLog"></div>

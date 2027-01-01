@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { providers, RateLimitError, AuthError } from '../web/js/providers/index.js';
 import { classify } from '../web/js/classify.js';
-import { getToken as ebayToken, byImage as ebayByImage } from '../web/js/providers/ebay.js';
+import { getToken as ebayToken, byImage as ebayByImage, byKeywords as ebayByKeywords } from '../web/js/providers/ebay.js';
 import { namesOnlyMode } from '../web/js/providers/market.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -144,7 +144,19 @@ app.get('/api/lookup', auth, async (req, res) => {
   }
 });
 
-// Price by photo (items with only an Amazon sticker): eBay image search
+// Price by product name (picked from a photo match, or read on an Amazon sticker)
+app.get('/api/search', auth, async (req, res) => {
+  if (!(PROVIDER === 'market' || PROVIDER === 'ebay') || !hasKeys()) return res.json({ status: 'notfound', source: 'ebay-name' });
+  stats.names = (stats.names || 0) + 1;
+  try { res.json(await ebayByKeywords(String(req.query.q || ''), { ...providerOpts(), fetch: globalThis.fetch.bind(globalThis) })); }
+  catch (e) {
+    if (e instanceof RateLimitError) return res.status(429).json({ error: e.message, retryAfterMs: e.retryAfterMs });
+    if (e instanceof AuthError) return res.status(503).json({ error: e.message });
+    res.status(502).json({ error: e.message });
+  }
+});
+
+// Identify a loose product by photo: eBay image search (the user then picks the matching item)
 app.post('/api/image', auth, express.json({ limit: '4mb' }), async (req, res) => {
   if (!(PROVIDER === 'market' || PROVIDER === 'ebay') || !hasKeys()) return res.json({ status: 'notfound', source: 'ebay-image' });
   const img = typeof (req.body && req.body.image) === 'string' ? req.body.image.replace(/^data:image\/\w+;base64,/, '') : '';

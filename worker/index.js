@@ -2,7 +2,7 @@
 // Secrets (Cloudflare dashboard → Settings → Variables and Secrets): EBAY_CLIENT_ID, EBAY_CLIENT_SECRET.
 // Optional vars: PROVIDER (market|mock), UPCITEMDB_KEY, APP_TOKEN, EBAY_MARKETPLACE, CACHE_DAYS, EBAY_API_BASE, UPCITEMDB_BASE (tests).
 import { providers, RateLimitError, AuthError } from '../web/js/providers/index.js';
-import { getToken, byImage } from '../web/js/providers/ebay.js';
+import { getToken, byImage, byKeywords, cleanQuery } from '../web/js/providers/ebay.js';
 import { namesOnlyMode } from '../web/js/providers/market.js';
 import { classify } from '../web/js/classify.js';
 
@@ -64,6 +64,24 @@ export default {
       } catch (e) {
         if (e instanceof RateLimitError) return json({ error: e.message, retryAfterMs: e.retryAfterMs }, 429, h);
         if (e instanceof AuthError) return json({ error: `Servidor mal configurado: ${e.message}` }, 503, h);
+        return json({ error: e.message }, 502, h);
+      }
+    }
+    if (url.pathname === '/api/search') {
+      if (env.APP_TOKEN && req.headers.get('x-app-token') !== env.APP_TOKEN) return json({ error: 'Token de la app inválido' }, 401, h);
+      if (prov !== 'market') return json({ status: 'notfound', source: 'ebay-name' }, 200, h);
+      const q = cleanQuery(url.searchParams.get('q') || '');
+      if (q.length < 3) return json({ error: 'Nombre muy corto' }, 400, h);
+      const cacheKey = new Request(`https://binscan-cache.internal/name/${encodeURIComponent(q.toLowerCase())}`);
+      const hit = await caches.default.match(cacheKey);
+      if (hit) return json({ ...(await hit.json()), cached: true }, 200, h);
+      try {
+        const result = await byKeywords(q, opts(env));
+        ctx.waitUntil(caches.default.put(cacheKey, new Response(JSON.stringify(result), { headers: { 'cache-control': `max-age=${7 * 86400}` } })));
+        return json(result, 200, h);
+      } catch (e) {
+        if (e instanceof RateLimitError) return json({ error: e.message, retryAfterMs: e.retryAfterMs }, 429, h);
+        if (e instanceof AuthError) return json({ error: e.message }, 503, h);
         return json({ error: e.message }, 502, h);
       }
     }

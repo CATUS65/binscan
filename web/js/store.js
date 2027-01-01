@@ -28,7 +28,7 @@ export class Store extends EventTarget {
     this.pausedUntil = 0;
     this.blocked = '';           // auth / config problem message
     this.lastError = '';
-    this.alerted = new Set(); this.imaging = new Set(); this.imageTried = new Map();
+    this.alerted = new Set(); this.imaging = new Set();
   }
 
   // 'auto': use the BinScan server (eBay prices) if there is one, otherwise the demo.
@@ -153,32 +153,34 @@ export class Store extends EventTarget {
     this.dispatchEvent(new CustomEvent('hit', { detail: { code, rec: this.codes.get(code) } }));
   }
 
-  // Price for an item that only has an Amazon X00/LPN sticker: search the market by a photo of the product.
-  async imageLookup(code, dataUrl, { force = false } = {}) {
-    const s = this.seen.get(code);
-    if (!s || !dataUrl || this.imaging.has(code)) return;
-    const rec = this.codes.get(code);
-    if (!force && rec && rec.result && rec.result.extra && rec.result.extra.byImage) return;
-    if (!force && (this.imageTried.get(code) || 0) >= 2) return;
-    this.imageTried.set(code, (this.imageTried.get(code) || 0) + 1);
-    if (!s.snap || force) this.setSnap(code, dataUrl);
-    this.imaging.add(code); this.emit({ code });
-    try {
-      let result;
-      if (this.settings.provider === 'mock') result = await providers.mock.byImage(code);
-      else {
-        const base = (this.settings.proxyUrl || '').trim().replace(/\/+$/, '') || location.origin;
-        const tok = (this.settings.proxyToken || '').trim();
-        const res = await fetch(`${base}/api/image`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tok ? { 'X-App-Token': tok } : {}) }, body: JSON.stringify({ image: dataUrl }) });
-        result = await res.json().catch(() => null);
-        if (!res.ok || !result) throw new Error((result && result.error) || `HTTP ${res.status}`);
-      }
-      const r = { code, status: result.status === 'found' ? 'done' : 'notfound', result: { ...result, extra: { ...(result.extra || {}), byImage: true } }, provider: this.settings.provider, lookedUpAt: Date.now() };
-      this.codes.set(code, r); db.putCode(r).catch(() => {});
-    } catch (e) { this.lastError = `Búsqueda por foto: ${e.message}`; }
-    this.imaging.delete(code);
-    this.emit({ code });
-    this.maybeAlert(code);
+  // ---- "¿Qué es esto?": a loose product (no box, no label) identified from a photo ----
+  apiBase() { return (this.settings.proxyUrl || '').trim().replace(/\/+$/, '') || location.origin; }
+  async api(path, init = {}) {
+    const tok = (this.settings.proxyToken || '').trim();
+    const res = await fetch(this.apiBase() + path, { ...init, headers: { ...(init.headers || {}), ...(tok ? { 'X-App-Token': tok } : {}) } });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) throw new Error((data && data.error) || `HTTP ${res.status}`);
+    return data;
+  }
+  // -> up to 6 similar listings [{title, price, image, url}] for the user to pick from
+  async identifyByPhoto(dataUrl) {
+    const r = this.settings.provider === 'mock' ? await providers.mock.byImage('foto' + dataUrl.length)
+      : await this.api('/api/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: dataUrl }) });
+    return (r && r.extra && r.extra.matches) || [];
+  }
+  // market price for a product name (median of the most relevant new listings)
+  async priceByName(q) {
+    return this.settings.provider === 'mock' ? providers.mock.byName(q) : this.api(`/api/search?q=${encodeURIComponent(q)}`);
+  }
+  addPhotoFinding({ title, result, snap }) {
+    const code = `FOTO-${Date.now().toString(36).toUpperCase()}`;
+    const s = { session: this.settings.session, code, kind: 'photo', label: 'Foto', table: this.settings.table || 1, firstSeen: Date.now(), dismissed: false, alerted: true, snap };
+    const r = { code, status: result && result.status === 'found' ? 'done' : 'notfound', provider: this.settings.provider, lookedUpAt: Date.now(),
+      result: { ...(result || {}), title, image: (result && result.image) || '', extra: { ...((result && result.extra) || {}), byPhoto: true } } };
+    this.seen.set(code, s); this.codes.set(code, r); this.alerted.add(code);
+    db.putSighting(s).catch(() => {}); db.putCode(r).catch(() => {});
+    this.emit({ newCode: code });
+    return code;
   }
 
   setBoxPrice(code, value) {
@@ -305,7 +307,7 @@ export class Store extends EventTarget {
   findings({ all = false } = {}) {
     const out = [];
     for (const s of this.seen.values()) {
-      if (s.kind !== 'product' && s.kind !== 'amazon') continue;
+      if (s.kind !== 'product' && s.kind !== 'amazon' && s.kind !== 'photo') continue;
       const rec = this.codes.get(s.code);
       const v = this.verdict(s.code);
       if (!all && (v !== 'above' || s.dismissed)) continue;

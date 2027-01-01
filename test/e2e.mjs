@@ -174,8 +174,21 @@ try {
     check(/Precio de mercado/.test(txt) && /publicaci(ón nueva|ones nuevas)/.test(txt), 'findings say "Precio de mercado" with number of new listings and range');
     const amz = await page.evaluate(() => { const st = window.__binscan.store; return [...st.seen.values()].filter(x => x.kind === 'amazon').map(x => ({ code: x.code, price: st.price(x.code), v: st.verdict(x.code), snap: !!x.snap })); });
     check(amz.length >= 1 && amz.every(a => a.price == null && a.v === 'amazon'), `Amazon-sticker items get no guessed price: ${JSON.stringify(amz.slice(0, 3))}`);
+    // "¿Qué es esto?": loose product by photo -> pick a match -> market price by name -> saved in Hallazgos
+    await page.click('#tabs button[data-view=scanView]');
+    await page.setInputFiles('#whatIn', OUT + 'grid-12.png');
+    await page.waitForSelector('#whatList button[data-i]', { timeout: 15000 });
+    const nMatch = await page.locator('#whatList button[data-i]').count();
+    await page.locator('#whatList button[data-i]').first().click();
+    await page.waitForSelector('#whatResult:not([hidden])', { timeout: 15000 });
+    const wr = await page.textContent('#whatResult');
+    check(nMatch >= 3 && /\$\d/.test(wr) && /publicaciones nuevas/.test(wr), `"¿Qué es esto?": ${nMatch} photo matches to pick from, then price by name: "${wr.replace(/\s+/g, ' ').trim()}"`);
+    await page.screenshot({ path: OUT + 'shot-what.png' });
+    await page.click('#whatClose');
+    await page.click('#tabs button[data-view=findView]'); await sleep(300);
+    check(/identificado por foto/.test(await page.textContent('#list')), 'the identified product is in Hallazgos as "identificado por foto"');
     const hs = await (await fetch(BASE + '/api/health')).json();
-    check(!hs.stats.images, `no photo-similarity searches sent (${hs.stats.images || 0})`);
+    check(hs.stats.images === 1 && hs.stats.names >= 1, `photo searches only when asked: ${hs.stats.images} photo, ${hs.stats.names} name search`);
     const firstOk = page.locator('#list li.above').first();
     const before = await firstOk.locator('.deal b').textContent();
     await firstOk.locator('input.box').fill('500');

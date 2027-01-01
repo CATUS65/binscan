@@ -147,7 +147,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
   const table = () => store.settings.table || 1;
   function describe(code, { withTable = false } = {}) {
     const p = store.price(code), d = deal(code), s = store.seen.get(code);
-    const rr = store.codes.get(code), byImg = rr && rr.result && rr.result.extra && rr.result.extra.byImage;
+    const rr = store.codes.get(code), byImg = rr && rr.result && rr.result.extra && rr.result.extra.byPhoto;
     let t = `${byImg ? 'Por la foto, parece ' : ''}${shortName(code)}${withTable && s ? `, en la mesa ${s.table || 1}` : ''}: en el mercado de reventa vale unos ${usd(p)}`;
     if (d) t += d.ok ? ` y te dejaría unos ${usd(d.net)} de ganancia` : `, pero con lo que cuesta acá no es buena oferta`;
     return t;
@@ -170,7 +170,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
   }
   store.addEventListener('hit', e => onHit(e.detail.code));
   let lastProduct = '';
-  store.addEventListener('change', e => { const c = e.detail && e.detail.newCode; if (c && store.seen.get(c) && store.seen.get(c).kind === 'product') lastProduct = c; });
+  store.addEventListener('change', e => { const c = e.detail && e.detail.newCode; if (c && store.seen.get(c) && ['product', 'photo'].includes(store.seen.get(c).kind)) lastProduct = c; });
 
   /* ---------- questions ---------- */
   const INTENTS = [
@@ -356,5 +356,7 @@ export function createAssistant({ store, deal, startFinder, setTable, showBanner
     if (startCamera) startCamera(); // and asks for the camera while she listens
   });
   if (!st().setup) { if (!navigator.webdriver) showGift(); } else greetOnFirstTouch(); // automated tests skip the welcome
-  return { say, ask, openSetup, speak, clipsReady, hasClip: k => hasClip(k) };
+  // a product she identified by photo: always say it (above or below her minimum)
+  function announce(code) { say(`${pick(['¡Listo', '¡Identificado', '¡Ahí va'])}, ${user()}! ${describe(code)}.`); }
+  return { say, ask, openSetup, speak, announce, clipsReady, hasClip: k => hasClip(k) };
 }

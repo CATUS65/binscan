@@ -18,6 +18,12 @@ export function startFakeApis(port) {
       stats.search++;
       if (req.headers.authorization !== 'Bearer v^1.1#fake') return send(401, { errors: [{ errorId: 1001 }] });
       if (req.headers['x-ebay-c-marketplace-id'] !== 'EBAY_US') return send(400, { errors: [{ errorId: 12000 }] });
+      if (u.searchParams.get('q')) {
+        const q = u.searchParams.get('q');
+        const items = Array.from({ length: 10 }, (_, i) => ({ itemId: `q${i}`, title: `${q} listing ${i}`, price: { value: (30 + i * 2).toFixed(2), currency: 'USD' }, image: { imageUrl: '' }, itemWebUrl: `https://www.ebay.com/itm/q${i}` }));
+        stats.q = (stats.q || 0) + 1;
+        return send(200, { total: 10, itemSummaries: items });
+      }
       const gtin = u.searchParams.get('gtin'), filter = u.searchParams.get('filter') || '';
       const h = hash(gtin);
       const newOnly = filter.includes('conditionIds:{1000}');
